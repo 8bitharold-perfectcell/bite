@@ -77,11 +77,31 @@
 <header class="rhead">
   <div class="wrap">
     <div class="top"><h1>Recipes</h1></div>
-    <p class="rsub" id="rSub">Matched to your goals</p>
-    <input id="rSearch" type="search" placeholder="Search recipes or ingredients" aria-label="Search recipes" autocomplete="off">
+    <div class="rtabs" id="rTabs" role="tablist"><button role="tab" data-rt="browse" class="on">Browse</button><button role="tab" data-rt="week">This week <b id="wkCount"></b></button></div>
+    <div id="rHeadBrowse">
+      <p class="rsub" id="rSub">Matched to your goals</p>
+      <input id="rSearch" type="search" placeholder="Search recipes or ingredients" aria-label="Search recipes" autocomplete="off">
+    </div>
   </div>
 </header>
-<main class="wrap">
+<main class="wrap" id="rWeek" hidden>
+  <section>
+    <div class="sh"><h2>Making this week</h2><small id="wkSum"></small></div>
+    <div id="wkList"></div>
+  </section>
+  <section id="gSec">
+    <div class="sh"><h2>Grocery list</h2><small id="gLeft"></small></div>
+    <form class="gadd" id="gAddForm"><input id="gAdd" placeholder="Add an item, like paper towels" aria-label="Add a grocery item" autocomplete="off"><button class="btn small" type="submit">Add</button></form>
+    <div id="gList"></div>
+    <div class="gacts">
+      <button class="btn ghost" id="gShare">Share or copy list</button>
+      <button class="btn ghost" id="gClearDone">Remove checked items</button>
+      <button class="link" id="gNewWeek">Start a new week</button>
+    </div>
+    <p class="note">Amounts are added up across your recipes and scaled to the servings you plan to cook. Check off what you already have at home.</p>
+  </section>
+</main>
+<main class="wrap" id="rBrowse">
   <section id="rPickSec">
     <div class="sh"><h2>Picked for you</h2><small id="rPickWhy"></small></div>
     <div class="carousel" id="rPicks"></div>
@@ -251,6 +271,11 @@
     <label for="rcMeal">Meal</label>
     <select id="rcMeal"><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
     <button class="btn" id="rcLog">Log my portion</button>
+    <div class="wkbox" id="rcWkBox">
+      <button class="btn ghost" id="rcWeek">+ Make this week</button>
+      <div class="stepper" id="rcWkStep" hidden><button id="rcWkMinus" aria-label="Fewer servings">−</button><span id="rcWkSv">4</span><button id="rcWkPlus" aria-label="More servings">+</button></div>
+    </div>
+    <p class="hint" id="rcWkHint" hidden>Servings you'll cook this week. Ingredients go on your grocery list.</p>
     <p class="note">Recipe and photo from TheMealDB. Nutrition is calculated by Bite from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.</p>
   </div>
 </div>

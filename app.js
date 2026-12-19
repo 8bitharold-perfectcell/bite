@@ -48,6 +48,7 @@ const S = {
   entries: ls.get('entries', []), water: ls.get('water', {}), myFoods: ls.get('myFoods', []),
   favs: ls.get('favs', []), rswaps: ls.get('rswaps', {}), dismissed: ls.get('dismissed', {}),
   avoid: ls.get('avoid', []), usdaKey: ls.get('usdaKey', ''), uses: ls.get('uses', {}),
+  week: ls.get('week', []), groc: {done: {}, extra: [], gone: {}, ...ls.get('groc', {})},
 };
 function save(...keys) { (keys.length ? keys : Object.keys(S)).forEach(k => ls.set(k, S[k])); }
 
@@ -847,13 +848,15 @@ function rCard(x, big) {
   const mac = `<div class="rmac"><span>${r0(n.kcal)} kcal</span><span>P ${r0(n.p)}</span><span>C ${r0(n.c)}</span><span>F ${r0(n.f)}</span></div>`;
   const sub = `${esc(r.area ? r.area + ' · ' : '')}${serves(r)}${cf ? ` · ${cf} swap${cf > 1 ? 's' : ''} needed` : ''}`;
   if (big) return `<button class="rcard" data-r="${r.id}">${art(r, 'medium')}<div class="rbody"><b>${esc(r.name)}</b>${mac}<small>${cf ? `${cf} swap${cf > 1 ? 's' : ''} to fit your diet` : x.why.length ? esc(x.why.slice(0, 2).join(' · ')) : sub}</small></div></button>`;
-  return `<div class="rrow"><button class="rrow" style="border:0;padding:0" data-r="${r.id}">${art(r)}<div class="rbody"><b>${esc(r.name)}</b>${mac}<small>${sub}</small></div></button><button class="heart" data-fav="${r.id}" aria-label="Favorite">${fav ? '♥' : '♡'}</button></div>`;
+  const wk = !!inWeek(r.id);
+  return `<div class="rrow"><button class="rrow" style="border:0;padding:0" data-r="${r.id}">${art(r)}<div class="rbody"><b>${esc(r.name)}${wk ? '<span class="inwk">This week</span>' : ''}</b>${mac}<small>${sub}</small></div></button><div class="racts"><button class="heart" data-fav="${r.id}" aria-label="Favorite">${fav ? '♥' : '♡'}</button><button class="heart cart${wk ? ' on' : ''}" data-wk="${r.id}" aria-label="${wk ? 'Remove from this week' : 'Make this week'}" aria-pressed="${wk}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.4 11h10.2L20 8H7"/><circle cx="10" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg></button></div></div>`;
 }
 $('rMeal').onclick = e => { const b = e.target.closest('button'); if (b) { rMeal = b.dataset.m; rShow = 30; renderRecipes(); } };
 $('rTags').onclick = e => { const b = e.target.closest('button'); if (b) { rTag = rTag === b.dataset.t ? null : b.dataset.t; rShow = 30; renderRecipes(); } };
 $('rSearch').oninput = () => { clearTimeout(srT); srT = setTimeout(() => { rShow = 30; renderRecipes(); }, 150); };
 document.addEventListener('click', e => {
   const f = e.target.closest('[data-fav]'); if (f) { toggleFav(f.dataset.fav); return; }
+  const w = e.target.closest('[data-wk]'); if (w) { toggleWeek(w.dataset.wk); renderRecipes(); return; }
   const b = e.target.closest('[data-r]'); if (b && !e.target.closest('#shRecipe')) openRecipe(b.dataset.r);
 });
 function toggleFav(id) { S.favs = S.favs.includes(id) ? S.favs.filter(x => x !== id) : [...S.favs, id]; save('favs'); renderRecipes(); if (rc?.id === id) $('rcFav').textContent = S.favs.includes(id) ? '♥' : '♡'; }
@@ -867,7 +870,7 @@ function openRecipe(id, meal) {
   $('rcTags').innerHTML = [...rc.tags, ...rc.diets.filter(d => ['vegan','vegetarian','gluten-free','dairy-free'].includes(d))].map(t => `<span>${TAGLBL[t] || t}</span>`).join('');
   $('rcSteps').innerHTML = rc.steps.map(s => `<li>${esc(s)}</li>`).join('');
   $('rcMeal').value = meal || {breakfast: 'Breakfast', main: new Date().getHours() < 15 ? 'Lunch' : 'Dinner', side: 'Dinner', dessert: 'Snacks'}[rc.meal];
-  renderRecipe(); show('shRecipe');
+  renderRecipe(); updWkBox(); show('shRecipe');
 }
 let openSw = -1;
 function renderRecipe() {
@@ -914,6 +917,177 @@ $('rcLog').onclick = () => {
   const e = makeEntry(food, p, 0, $('rcMeal').value); e.recipe = rc.id; e.fid = null; e.snap = {v: food.v, per: 'item', units: food.units, name: rc.name};
   addEntries([e], `Added ${rc.name} to ${$('rcMeal').value}`); hideAll();
 };
+
+// ---------------------------------------------------------------- this week & grocery list
+let rTab = 'browse';
+const inWeek = id => S.week.find(w => w.id === id);
+function setTab(t) {
+  rTab = t;
+  document.querySelectorAll('#rTabs button').forEach(b => { b.classList.toggle('on', b.dataset.rt === t); b.setAttribute('aria-selected', b.dataset.rt === t); });
+  $('rBrowse').hidden = t !== 'browse'; $('rHeadBrowse').hidden = t !== 'browse'; $('rWeek').hidden = t !== 'week';
+  if (t === 'week') renderWeekPlan(); else renderRecipes();
+  window.scrollTo(0, 0);
+}
+$('rTabs').onclick = e => { const b = e.target.closest('[data-rt]'); if (b) setTab(b.dataset.rt); };
+const wkBadge = () => { $('wkCount').textContent = S.week.length || ''; };
+function toggleWeek(id) {
+  if (inWeek(id)) S.week = S.week.filter(w => w.id !== id);
+  else { const r = RECIPES.find(x => x.id === id); if (!r) return; S.week.push({id, sv: r.servings}); }
+  save('week'); wkBadge();
+  toast(inWeek(id) ? 'Added to this week. Its ingredients are on your grocery list.' : 'Removed from this week');
+}
+
+// store aisles from the USDA food category
+const AISLES = ['Produce', 'Meat & seafood', 'Dairy & eggs', 'Bakery & grains', 'Pantry', 'Spices & seasonings', 'Drinks', 'Other'];
+const AISLE_RX = [
+  ['Pantry', /Dried fruits/],
+  ['Produce', /Vegetable|Onions|Tomatoes|Carrots|Spinach|Lettuce|Broccoli|^Corn$|starchy|Fruits and Fruit|Citrus fruits|Apples|Bananas|berries|Mango|red and orange|Other fruits/],
+  ['Meat & seafood', /Beef|Pork|Lamb|Poultry|Chicken|Turkey|Sausage|Finfish|Shellfish|cured meats|Luncheon|Meat/],
+  ['Dairy & eggs', /Dairy|Egg|Milk|Cheese|cream|Butter|Ice cream|Pudding|Cottage/],
+  ['Bakery & grains', /Baked|Cereal|Pasta|breads|Tortillas|Rolls|Oatmeal|Doughnuts|Cookies/],
+  ['Drinks', /Wine|Beer|Liquor|Beverages|juice/],
+  ['Pantry', /Legume|Beans|Soups|Sauces|Sugars|Sweets|Nut|oils|Fats|condiments|Mayonnaise|Olives|Dips|Soy/],
+];
+function aisleOf(row) {
+  const c = row[2] || '', n = row[0];
+  if (/canned|, paste|^Sauce, pasta|^Tomato products|purée|puree/i.test(n)) return 'Pantry';
+  if (/Spices and Herbs/.test(c) || /^Salt|^Spices|^Vanilla|^Leavening/.test(n)) return /fresh|raw/i.test(n) && !/^Salt/.test(n) ? 'Produce' : 'Spices & seasonings';
+  for (const [a, re] of AISLE_RX) if (re.test(c)) return a;
+  return 'Other';
+}
+const COUNTS = [
+  [/^Garlic, raw/, 'clove', 3], [/^Onions, raw|^Onions, red/, '', 148], [/^Shallots/, '', 25], [/^Onions, (spring|young green)|^Scallions/, 'bunch', 100],
+  [/^Celery, raw/, 'stalk', 40], [/^Carrots, raw/, '', 60], [/^Peppers, sweet/, '', 120], [/^Peppers, (hot|jalapeno|serrano)/, '', 15],
+  [/^Tomatoes, raw/, '', 125], [/^Lemons, raw/, '', 84], [/^Limes, raw/, '', 67], [/^Potatoes, .*raw/, '', 210], [/^Sweet potatoes, .*raw/, '', 130],
+  [/^Leeks/, '', 90], [/^Cucumber/, '', 300], [/^Squash, summer|^Zucchini/, '', 200], [/^Eggplant/, '', 450], [/^Avocados/, '', 150],
+  [/^Bananas, raw/, '', 118], [/^Apples, raw/, '', 180], [/^Oranges, raw/, '', 140], [/^Ginger root/, 'inch piece', 10], [/^Lettuce/, 'head', 400],
+  [/^Cabbage/, 'head', 900], [/^Cauliflower, raw/, 'head', 575], [/^Broccoli, raw/, 'head', 225],
+  [/^(Coriander|Parsley|Basil|Mint|Dill|Cilantro|Spearmint|Chives|Thyme, fresh|Rosemary, fresh|Sage, fresh|Tarragon, fresh)/, 'bunch', 30],
+  [/^Spinach, raw|^Kale, raw|^Arugula/, 'bunch', 150], [/^Egg, whole|^Eggs, whole/, '', 50]];
+const imperial = () => (S.profile?.units || 'imp') === 'imp';
+function wt(g) {
+  if (!imperial()) return g >= 1000 ? `${r1(g / 1000)} kg` : `${g >= 50 ? Math.round(g / 5) * 5 : r0(g)} g`;
+  const oz = g / 28.35;
+  return oz >= 16 ? `${r1(oz / 16)} lb` : `${oz < 3 ? r1(oz) : r0(oz)} oz`;
+}
+const FRAC = {0: '', .25: '¼', .5: '½', .75: '¾'};
+function fracText(n, step) { const q = Math.max(step, Math.round(n / step) * step), w = Math.floor(q + 1e-9), f = r1(q - w) === .3 ? .25 : Math.round((q - w) * 4) / 4; return (w || !FRAC[f] ? String(w || '') : '') + (FRAC[f] || '') || '0'; }
+// a shopping-friendly amount: "3 onions", "6 cloves", "2 cups", "1.1 lb"
+function amountText(fi, g, name) {
+  const row = BANK[fi], food = bankFood(fi), aisle = aisleOf(row);
+  if (aisle === 'Spices & seasonings' && g < 30) return '';
+  if (g < 1) return '';
+  // shopping counts USDA doesn't have: [food name, unit word ('' = just a number), grams each]
+  const cnt = !/paste|powder|pur[ée]e|ground|dried|flakes|juice|zest/i.test(name) && COUNTS.find(([re]) => re.test(row[0]));
+  if (cnt) {
+    const [, word, each] = cnt, n = g / each;
+    if (word === 'bunch') return `${Math.max(1, Math.ceil(n - .15))} bunch${n > 1.15 ? 'es' : ''}`;
+    const c = n >= 4 ? String(Math.ceil(n - .1)) : fracText(n, .5), many = n > 1.1;
+    return `${c}${word ? ' ' + word + (many ? (word.endsWith('ch') ? 'es' : 's') : '') : ''} <small>(${wt(g)})</small>`;
+  }
+  if (/canned/i.test(row[0]) && g >= 150) { const c = Math.ceil(g / 400 - .1); return `${c} can${c > 1 ? 's' : ''} <small>(${wt(g)})</small>`; }
+  if (aisle === 'Produce' || /^Egg/.test(row[0])) {
+    const nt = tokz(name).map(sing);
+    const u = food.units.find(u => u[1] >= 2 && (/^(whole|medium|large|egg|clove|fruit|each|head|bulb|stalk)\b/i.test(u[0]) || nt.includes(sing(tokz(u[0])[0] || ''))));
+    if (u) {
+      const n = g / u[1];
+      if (n >= .3 && n <= 60) {
+        const word = (tokz(u[0])[0] || '').replace(/s$/, ''), plain = /^(whole|medium|large|each|fruit|egg)$/.test(word) || nt.includes(sing(word));
+        const cnt = n >= 4 ? String(Math.ceil(n)) : fracText(n, .5);
+        return `${cnt}${plain ? '' : ' ' + word + (n > 1 ? 's' : '')} <small>(${wt(g)})</small>`;
+      }
+    }
+  }
+  if (/milk|stock|broth|cream|wine|juice|beer|water|vinegar|sauce|oil|syrup|honey/i.test(row[0]) && !/cheese|sour cream|ice cream/i.test(row[0])) {
+    const cu = food.units.find(u => /^cup/.test(u[0]) && u[1]);
+    if (cu) { const c = g / cu[1]; return c >= .25 ? `${fracText(c, .25)} cup${c > 1.1 ? 's' : ''}` : `${Math.max(1, Math.round(c * 16))} tbsp`; }
+  }
+  return wt(g);
+}
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+function groceries() {
+  const items = new Map();
+  for (const w of S.week) {
+    const r = RECIPES.find(x => x.id === w.id); if (!r) continue;
+    const k = w.sv / r.servings, sw = S.rswaps[r.id] || {};
+    r.ing.forEach((ing, i) => {
+      let f = ing.f, g = ing.g * k, name = ing.n || ing.t;
+      const s = sw[i] != null ? SWAPS[ing.cat]?.[sw[i]] : null;
+      if (s) { f = s.f; g = ing.g * s.r * k; name = s.label; }
+      if (f == null && /^(water|ice)/i.test(name)) return;
+      const key = f == null ? 'n:' + name.toLowerCase() : 'f' + f;
+      const it = items.get(key) || {key, f, g: 0, names: {}, from: new Set()};
+      it.g += g; it.names[name] = (it.names[name] || 0) + 1; it.from.add(r.name);
+      items.set(key, it);
+    });
+  }
+  return [...items.values()].filter(it => !S.groc.gone[it.key] && !(it.f != null && BANK[it.f] && /^(Water|Salt, table)$/.test(BANK[it.f][0]) && false)).map(it => {
+    const row = it.f != null ? BANK[it.f] : null;
+    const name = cap(Object.entries(it.names).sort((a, b) => b[1] - a[1])[0][0]);
+    return {...it, name, aisle: row ? aisleOf(row) : 'Spices & seasonings', amt: row ? amountText(it.f, it.g, name) : ''};
+  }).filter(it => !(it.f != null && BANK[it.f][0] === 'Water, tap'));
+}
+function renderWeekPlan() {
+  wkBadge();
+  const plan = S.week.map(w => ({w, r: RECIPES.find(x => x.id === w.id)})).filter(x => x.r);
+  $('wkSum').textContent = plan.length ? `${plan.length} recipe${plan.length > 1 ? 's' : ''} · ${plan.reduce((a, x) => a + x.w.sv, 0)} servings` : '';
+  $('wkList').innerHTML = plan.length ? plan.map(({w, r}) => `<div class="wkrow">${art(r)}<button class="open" data-r="${r.id}"><b>${esc(r.name)}</b><small>${r0(recipeNutr(r).kcal)} kcal a serving · ${w.sv} serving${w.sv > 1 ? 's' : ''}</small></button><div class="stepper"><button data-wsv="${r.id}|-1" aria-label="Fewer servings of ${esc(r.name)}">−</button><span>${w.sv}</span><button data-wsv="${r.id}|1" aria-label="More servings of ${esc(r.name)}">+</button></div><button class="rm" data-wrm="${r.id}" aria-label="Remove ${esc(r.name)}">×</button></div>`).join('')
+    : `<div class="wkempty"><b>Nothing planned yet</b><p class="hint">Open any recipe, or one of your favorites, and tap “Make this week”. Its ingredients are added to your grocery list.</p><button class="btn ghost" data-gofav="1">Pick from my favorites</button></div>`;
+  const items = groceries(), done = S.groc.done, extra = S.groc.extra;
+  const groups = AISLES.map(a => [a, items.filter(it => it.aisle === a).sort((x, y) => x.name.localeCompare(y.name))]).filter(([, l]) => l.length);
+  const row = it => `<button class="gi${done[it.key] ? ' done' : ''}" data-gk="${esc(it.key)}" aria-pressed="${!!done[it.key]}"><span class="box">${done[it.key] ? '✓' : ''}</span><span class="gt"><b>${esc(it.name)}</b><small>${esc(it.from ? [...it.from].join(', ') : 'Added by you')}</small></span><span class="amt">${it.amt || ''}</span></button>`;
+  let html = groups.map(([a, l]) => `<div class="aisle"><h3>${a}</h3>${l.map(row).join('')}</div>`).join('');
+  if (extra.length) html += `<div class="aisle"><h3>Added by you</h3>${extra.map(x => row({key: 'x' + x.id, name: x.t})).join('')}</div>`;
+  const total = items.length + extra.length, left = items.filter(it => !done[it.key]).length + extra.filter(x => !done['x' + x.id]).length;
+  $('gList').innerHTML = html || '<p class="hint">Your grocery list is empty. Add recipes to this week, or type an item above.</p>';
+  $('gLeft').textContent = total ? `${left} of ${total} left` : '';
+  $('gClearDone').hidden = $('gShare').hidden = !total;
+}
+$('wkList').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.wsv) { const [id, d] = b.dataset.wsv.split('|'), w = inWeek(id); w.sv = clamp(w.sv + +d, 1, 40); save('week'); renderWeekPlan(); }
+  if (b.dataset.wrm) { const old = [...S.week]; S.week = S.week.filter(w => w.id !== b.dataset.wrm); save('week'); renderWeekPlan(); toast('Removed from this week', () => { S.week = old; save('week'); renderWeekPlan(); }); }
+  if (b.dataset.gofav) { rMeal = 'fav'; setTab('browse'); }
+};
+$('gList').onclick = e => {
+  const b = e.target.closest('[data-gk]'); if (!b) return;
+  const k = b.dataset.gk; if (S.groc.done[k]) delete S.groc.done[k]; else S.groc.done[k] = 1;
+  save('groc'); renderWeekPlan();
+};
+$('gAddForm').onsubmit = e => {
+  e.preventDefault(); const t = $('gAdd').value.trim(); if (!t) return;
+  S.groc.extra.push({id: Date.now().toString(36), t}); save('groc'); $('gAdd').value = ''; renderWeekPlan();
+};
+$('gClearDone').onclick = () => {
+  const old = JSON.parse(JSON.stringify(S.groc));
+  Object.keys(S.groc.done).forEach(k => { if (k[0] === 'x') S.groc.extra = S.groc.extra.filter(x => 'x' + x.id !== k); else S.groc.gone[k] = 1; });
+  S.groc.done = {}; save('groc'); renderWeekPlan();
+  toast('Checked items removed', () => { S.groc = old; save('groc'); renderWeekPlan(); });
+};
+$('gNewWeek').onclick = () => {
+  const oldW = [...S.week], oldG = JSON.parse(JSON.stringify(S.groc));
+  S.week = []; S.groc = {done: {}, extra: [], gone: {}}; save('week', 'groc'); renderWeekPlan();
+  toast('Cleared for a new week', () => { S.week = oldW; S.groc = oldG; save('week', 'groc'); renderWeekPlan(); });
+};
+$('gShare').onclick = async () => {
+  const items = groceries(), done = S.groc.done, strip = h => h.replace(/<[^>]+>/g, '');
+  const lines = ['Grocery list'];
+  AISLES.forEach(a => { const l = items.filter(it => it.aisle === a && !done[it.key]); if (l.length) lines.push('', a.toUpperCase(), ...l.map(it => `- ${it.name}${it.amt ? ': ' + strip(it.amt) : ''}`)); });
+  const ex = S.groc.extra.filter(x => !done['x' + x.id]); if (ex.length) lines.push('', 'OTHER', ...ex.map(x => '- ' + x.t));
+  const text = lines.join('\n');
+  try { if (navigator.share) { await navigator.share({title: 'Grocery list', text}); return; } } catch (err) { if (err.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(text); toast('Grocery list copied'); } catch { toast('Couldn’t share the list on this device.'); }
+};
+// recipe sheet: make this week
+function updWkBox() {
+  const w = inWeek(rc.id);
+  $('rcWeek').textContent = w ? '✓ On this week’s list' : '+ Make this week';
+  $('rcWeek').classList.toggle('on', !!w); $('rcWkStep').hidden = !w; $('rcWkHint').hidden = !w;
+  if (w) $('rcWkSv').textContent = w.sv;
+}
+$('rcWeek').onclick = () => { toggleWeek(rc.id); updWkBox(); if (rTab === 'week') renderWeekPlan(); else renderRecipes(); };
+$('rcWkMinus').onclick = () => { const w = inWeek(rc.id); if (w) { w.sv = Math.max(1, w.sv - 1); save('week'); updWkBox(); } };
+$('rcWkPlus').onclick = () => { const w = inWeek(rc.id); if (w) { w.sv = Math.min(40, w.sv + 1); save('week'); updWkBox(); } };
 
 // ---------------------------------------------------------------- settings
 $('avoidSet').innerHTML = AVOID.map(([k, l]) => `<label><input type="checkbox" data-av="${k}">${l}</label>`).join('');
@@ -1100,7 +1274,7 @@ let page = 'today';
 function go(p) {
   page = p; $('pgToday').hidden = p !== 'today'; $('pgRecipes').hidden = p !== 'recipes';
   document.querySelectorAll('.dock [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === p));
-  if (p === 'recipes') renderRecipes(); window.scrollTo(0, 0);
+  if (p === 'recipes') setTab(rTab); window.scrollTo(0, 0);
 }
 document.querySelector('.dock').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -1130,7 +1304,7 @@ $('alerts').onclick = e => {
   if (b.dataset.show) { const p = $('alerts').querySelector(`[data-tip="${b.dataset.show}"]`); p.hidden = !p.hidden; }
   if (b.dataset.dis) { S.dismissed[b.dataset.dis] = Date.now() + 7 * 864e5; save('dismissed'); renderToday(); }
 };
-function renderAll() { if (!BANK.length) return; renderToday(); if (page === 'recipes') renderRecipes(); }
+function renderAll() { if (!BANK.length) return; renderToday(); wkBadge(); if (page === 'recipes') setTab(rTab); }
 // refresh "today" when the app comes back after midnight
 document.addEventListener('visibilitychange', () => { if (!document.hidden && BANK.length) renderAll(); });
 
