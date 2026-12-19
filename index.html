@@ -222,7 +222,8 @@
     <button class="micbig" id="micBig" aria-label="Start or stop listening"><span class="pulse"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
     <p class="said" id="said" aria-live="polite">Listening…</p>
     <p class="hint" id="spHint">Try: “two scrambled eggs, a slice of whole wheat toast and a medium banana”</p>
-    <details class="micro" id="spTypeBox"><summary>Type instead</summary><textarea id="spText" placeholder="2 eggs, 1 cup oatmeal, a banana"></textarea><button class="btn ghost" id="spParse">Find these foods</button></details>
+    <button class="link" id="spRetry" hidden>Try voice again</button>
+    <details class="micro" id="spTypeBox"><summary>Type or use keyboard dictation</summary><textarea id="spText" placeholder="2 eggs, 1 cup oatmeal, a banana"></textarea><button class="btn ghost" id="spParse">Find these foods</button></details>
     <div id="spResults"></div>
     <label for="spMeal" id="spMealL" hidden>Meal</label>
     <select id="spMeal" hidden><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>

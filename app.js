@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -572,34 +572,76 @@ $('scanType').onclick = () => {
 
 // ---------------------------------------------------------------- speech
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, live = false, heard = '', silence = null, spItems = [];
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let rec = null, live = false, heard = '', silence = null, spItems = [], watchdog = null, spErr = false;
+// iPhone Home Screen apps often expose speech recognition but never start it. When that happens we remember it
+// for a few days and go straight to the keyboard's own dictation mic, which always works.
+const srBroken = () => { const t = ls.get('srBroken', 0); return t && Date.now() - t < 3 * 864e5; };
+function keyboardMode(msg) {
+  stopRec(); $('micBig').classList.remove('live'); $('micBig').classList.add('off');
+  $('said').textContent = msg || 'Tap the 🎤 on your keyboard and say what you ate.';
+  $('spHint').hidden = true; $('spRetry').hidden = !SR; $('spTypeBox').open = true;
+  $('spText').focus(); // opens the keyboard when this runs from a tap
+}
 function openSpeak(meal) {
   spItems = []; heard = ''; $('spResults').innerHTML = ''; $('spLog').hidden = true; $('spMeal').hidden = true; $('spMealL').hidden = true;
-  $('spMeal').value = meal || guessMeal(); $('spText').value = ''; $('spTypeBox').open = false;
+  $('spMeal').value = meal || guessMeal(); $('spText').value = ''; $('spTypeBox').open = false; $('spRetry').hidden = true; $('spHint').hidden = false;
   show('shSpeak');
-  if (SR) startRec(); else { $('said').textContent = 'Voice input isn’t available in this browser.'; $('micBig').classList.add('off'); $('spTypeBox').open = true; }
+  if (!SR) keyboardMode('Voice input isn’t available here. Tap the 🎤 on your keyboard and say what you ate.');
+  else if (srBroken()) keyboardMode();
+  else startRec();
+}
+function srFailed(msg) {
+  ls.set('srBroken', Date.now());
+  keyboardMode(msg || (STANDALONE && IOS ? 'iPhone isn’t letting the Home Screen app use voice right now. Tap the box below, then the 🎤 on your keyboard.' : 'Voice input didn’t start. Tap the box below, then the 🎤 on your keyboard.'));
 }
 function startRec() {
+  clearTimeout(watchdog); spErr = false;
   try {
-    rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
-    let finalTxt = '';
+    rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.maxAlternatives = 1;
+    rec.continuous = !IOS; // continuous mode is unreliable on iPhone; one phrase at a time ends cleanly when you pause
+    let started = false;
+    const ok = () => { if (!started) { started = true; clearTimeout(watchdog); ls.set('srBroken', 0); } };
+    rec.onstart = rec.onaudiostart = ok;
     rec.onresult = e => {
-      let interim = ''; finalTxt = '';
+      ok(); let interim = '', finalTxt = '';
       for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) finalTxt += r[0].transcript + ' '; else interim += r[0].transcript; }
-      heard = (finalTxt + interim).trim(); $('said').textContent = heard || 'Listening…';
-      clearTimeout(silence); silence = setTimeout(() => stopRec(true), 2200);
+      heard = (finalTxt + interim).replace(/\s+/g, ' ').trim(); $('said').textContent = heard || 'Listening…';
+      clearTimeout(silence); silence = setTimeout(() => stopRec(), 2200);
     };
     rec.onerror = e => {
-      live = false; $('micBig').classList.remove('live');
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { $('said').textContent = 'Microphone or Siri dictation is off. Turn on Settings › Safari › Microphone (and Siri & Dictation), or type below.'; $('spTypeBox').open = true; }
+      live = false; $('micBig').classList.remove('live'); clearTimeout(watchdog);
+      if (e.error === 'aborted') return;
+      spErr = true;
+      if (e.error === 'not-allowed' && IOS && STANDALONE && !started) srFailed('Voice is blocked for the Home Screen app. Check Settings › Safari › Microphone and Settings › Siri. For now, tap the box below, then the 🎤 on your keyboard.');
+      else if (e.error === 'not-allowed') { $('said').textContent = 'Bite isn’t allowed to use the microphone. Turn it on in Settings › Safari › Microphone, then tap the mic. Or use the 🎤 on your keyboard below.'; $('spTypeBox').open = true; }
+      else if (e.error === 'service-not-allowed') srFailed(IOS ? 'Voice needs Siri & Dictation turned on (Settings › Siri). For now, tap the box below, then the 🎤 on your keyboard.' : null);
       else if (e.error === 'no-speech') $('said').textContent = 'Didn’t catch that. Tap the mic and try again.';
+      else if (e.error === 'audio-capture') $('said').textContent = 'Another app is using the microphone. Close it, then tap the mic.';
+      else if (e.error === 'network') $('said').textContent = 'Voice needs an internet connection. Tap the mic to try again, or use the 🎤 on your keyboard below.';
+      else srFailed();
     };
-    rec.onend = () => { live = false; $('micBig').classList.remove('live'); clearTimeout(silence); if (heard) { $('said').textContent = '“' + heard + '”'; parseAndShow(heard); } };
+    rec.onend = () => {
+      live = false; $('micBig').classList.remove('live'); clearTimeout(silence); clearTimeout(watchdog);
+      if (heard) { $('said').textContent = '“' + heard + '”'; parseAndShow(heard); }
+      else if (!spErr && started) $('said').textContent = 'Didn’t catch that. Tap the mic and try again.';
+    };
     rec.start(); live = true; $('micBig').classList.add('live'); $('micBig').classList.remove('off'); $('said').textContent = 'Listening…';
-  } catch { $('said').textContent = 'Couldn’t start the microphone.'; }
+    // if the microphone hasn't actually started after a few seconds, iPhone isn't going to start it
+    watchdog = setTimeout(() => { if (!started) { try { rec.abort(); } catch {} live = false; srFailed(); } }, 3500);
+  } catch { srFailed(); }
 }
 function stopRec() { clearTimeout(silence); if (rec && live) { try { rec.stop(); } catch {} } }
-$('micBig').onclick = () => { if (!SR) return; if (live) stopRec(); else { heard = ''; $('spResults').innerHTML = ''; startRec(); } };
+$('micBig').onclick = () => {
+  if (live) return stopRec();
+  if (!SR || srBroken()) return keyboardMode();
+  heard = ''; $('spResults').innerHTML = ''; startRec();
+};
+$('spRetry').onclick = () => { ls.set('srBroken', 0); $('spRetry').hidden = true; $('spHint').hidden = false; heard = ''; $('spResults').innerHTML = ''; startRec(); };
+// keyboard dictation: find the foods on their own once you stop talking or typing
+let spT = null;
+$('spText').addEventListener('input', () => { clearTimeout(spT); spT = setTimeout(() => { const t = $('spText').value.trim(); if (t.length > 2) { $('said').textContent = '“' + t + '”'; parseAndShow(t); } }, 1300); });
 $('spParse').onclick = () => { const t = $('spText').value.trim(); if (t) parseAndShow(t); };
 
 // --- local parser: "two scrambled eggs and a cup of oatmeal" -> foods with amounts
@@ -667,7 +709,15 @@ function chooseUnit(food, p) {
   if (p.unit === 'g') return [gi, p.amt * p.gramsPer];
   const has = re => U.findIndex(u => re.test(u[0]));
   if (p.unit) {
-    let ix = has(new RegExp('^' + p.unit + '\\b', 'i')); if (ix < 0) ix = has(new RegExp('\\b' + p.unit, 'i'));
+    // of the portions named like the unit, take the plain one ("slice", not "slice, crust not eaten")
+    const plain = re => { let b = -1, bs = 1e9; U.forEach((u, i) => {
+      if (!u[1] || !re.test(u[0])) return;
+      let sc = u[0].length / 10;
+      if (/not eaten|without|crust|thin|mini|small|large|thick|extra|snack|cocktail|party|half/i.test(u[0])) sc += 100;
+      if (/\b(medium|regular)\b/i.test(u[0])) sc -= 50;
+      if (sc < bs) { bs = sc; b = i; } }); return b; };
+    const ix0 = plain(new RegExp('\\b' + p.unit, 'i'));
+    let ix = ix0;
     if (ix < 0 && p.unit === 'slice') ix = has(/^piece\b/i);
     if (ix >= 0) return [ix, p.amt * p.uMult];
     return [gi, p.amt * p.uMult * (FALLBACK_G[p.unit] || 100)];
@@ -677,6 +727,12 @@ function chooseUnit(food, p) {
   const said = qTokens(p.words).map(sing);
   const own = U.findIndex(u => u[1] && said.includes(sing(tokz(u[0])[0] || '')));
   if (own >= 0) return [own, p.amt];
+  // a bare count ("two scrambled eggs") means items, not cups: prefer a countable portion
+  const VOL = /^(cup|tbsp|tsp|tablespoon|teaspoon|fl|oz|g|ml|quart|pint|liter|guideline)\b/i;
+  const order = [/^(medium|regular)\b/i, /^large\b/i, /^(whole|each|item|fruit|piece|small)\b/i];
+  for (const re of order) { const i = U.findIndex(u => u[1] && re.test(u[0])); if (i >= 0) return [i, p.amt]; }
+  const cnt = U.findIndex(u => u[1] && !VOL.test(u[0]) && !/slice|ring|leaf|wedge|strip|serving/i.test(u[0]));
+  if (cnt >= 0 && p.amt >= 1) return [cnt, p.amt];
   const [ix, a] = defaultUnit(food);
   return U[ix][0] === 'g' ? [ix, p.amt * a] : [ix, p.amt];
 }
