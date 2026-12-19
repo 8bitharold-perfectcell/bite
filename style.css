@@ -284,3 +284,16 @@ details.micro[open]{padding-bottom:10px}
 .heart.cart{color:var(--mute)}
 .heart.cart svg{width:22px;height:22px}
 .heart.cart.on{color:var(--hot)}
+
+.tastechips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.tastechips span{background:var(--card);border:1px solid var(--line);border-radius:99px;padding:5px 12px;font-size:14px;font-weight:600}
+.fyrow{background:var(--card);border-radius:22px;overflow:hidden;margin-top:14px}
+.fyopen{display:block;width:100%;text-align:left;padding:0}
+.fyopen .rart{height:170px}
+.fyopen .rbody{padding:12px 14px 4px;display:grid;gap:4px}
+.fyopen .rbody b{font-size:18px;line-height:1.25}
+.fyopen small{color:var(--mute);font-size:13px}
+.fyopen small.why{color:var(--hot);font-weight:600}
+.fyacts{display:flex;align-items:center;gap:6px;padding:4px 14px 12px}
+.fyacts .btn{flex:none;min-height:40px;padding:0 14px;font-size:14px}
+.fyacts .link{margin-left:auto;font-size:14px;color:var(--mute)}

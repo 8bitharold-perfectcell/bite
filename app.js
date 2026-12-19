@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '4';
+const APP_VERSION = '5';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -49,7 +49,7 @@ const S = {
   entries: ls.get('entries', []), water: ls.get('water', {}), myFoods: ls.get('myFoods', []),
   favs: ls.get('favs', []), rswaps: ls.get('rswaps', {}), dismissed: ls.get('dismissed', {}),
   avoid: ls.get('avoid', []), usdaKey: ls.get('usdaKey', ''), uses: ls.get('uses', {}),
-  week: ls.get('week', []), groc: {done: {}, extra: [], gone: {}, ...ls.get('groc', {})},
+  week: ls.get('week', []), made: ls.get('made', []), nope: ls.get('nope', []), groc: {done: {}, extra: [], gone: {}, ...ls.get('groc', {})},
 };
 function save(...keys) { (keys.length ? keys : Object.keys(S)).forEach(k => ls.set(k, S[k])); }
 
@@ -857,10 +857,10 @@ $('rTags').onclick = e => { const b = e.target.closest('button'); if (b) { rTag 
 $('rSearch').oninput = () => { clearTimeout(srT); srT = setTimeout(() => { rShow = 30; renderRecipes(); }, 150); };
 document.addEventListener('click', e => {
   const f = e.target.closest('[data-fav]'); if (f) { toggleFav(f.dataset.fav); return; }
-  const w = e.target.closest('[data-wk]'); if (w) { toggleWeek(w.dataset.wk); renderRecipes(); return; }
+  const w = e.target.closest('[data-wk]'); if (w) { toggleWeek(w.dataset.wk); if (rTab === 'foryou') renderForYou(); else renderRecipes(); return; }
   const b = e.target.closest('[data-r]'); if (b && !e.target.closest('#shRecipe')) openRecipe(b.dataset.r);
 });
-function toggleFav(id) { S.favs = S.favs.includes(id) ? S.favs.filter(x => x !== id) : [...S.favs, id]; save('favs'); renderRecipes(); if (rc?.id === id) $('rcFav').textContent = S.favs.includes(id) ? '♥' : '♡'; }
+function toggleFav(id) { S.favs = S.favs.includes(id) ? S.favs.filter(x => x !== id) : [...S.favs, id]; save('favs'); if (rTab === 'foryou') renderForYou(); else renderRecipes(); if (rc?.id === id) $('rcFav').textContent = S.favs.includes(id) ? '♥' : '♡'; }
 function openRecipe(id, meal) {
   rc = RECIPES.find(r => r.id === id); if (!rc) return;
   rcPort = 1; openSw = -1;
@@ -925,15 +925,15 @@ const inWeek = id => S.week.find(w => w.id === id);
 function setTab(t) {
   rTab = t;
   document.querySelectorAll('#rTabs button').forEach(b => { b.classList.toggle('on', b.dataset.rt === t); b.setAttribute('aria-selected', b.dataset.rt === t); });
-  $('rBrowse').hidden = t !== 'browse'; $('rHeadBrowse').hidden = t !== 'browse'; $('rWeek').hidden = t !== 'week';
-  if (t === 'week') renderWeekPlan(); else renderRecipes();
+  $('rBrowse').hidden = t !== 'browse'; $('rHeadBrowse').hidden = t !== 'browse'; $('rWeek').hidden = t !== 'week'; $('rForYou').hidden = t !== 'foryou';
+  if (t === 'week') renderWeekPlan(); else if (t === 'foryou') { fyShow = 12; renderForYou(); } else renderRecipes();
   window.scrollTo(0, 0);
 }
 $('rTabs').onclick = e => { const b = e.target.closest('[data-rt]'); if (b) setTab(b.dataset.rt); };
 const wkBadge = () => { $('wkCount').textContent = S.week.length || ''; };
 function toggleWeek(id) {
   if (inWeek(id)) S.week = S.week.filter(w => w.id !== id);
-  else { const r = RECIPES.find(x => x.id === id); if (!r) return; S.week.push({id, sv: r.servings}); }
+  else { const r = RECIPES.find(x => x.id === id); if (!r) return; S.week.push({id, sv: r.servings}); S.made = [...S.made.filter(m => m.id !== id), {id, at: Date.now()}].slice(-300); save('made'); }
   save('week'); wkBadge();
   toast(inWeek(id) ? 'Added to this week. Its ingredients are on your grocery list.' : 'Removed from this week');
 }
@@ -1086,9 +1086,96 @@ function updWkBox() {
   $('rcWeek').classList.toggle('on', !!w); $('rcWkStep').hidden = !w; $('rcWkHint').hidden = !w;
   if (w) $('rcWkSv').textContent = w.sv;
 }
-$('rcWeek').onclick = () => { toggleWeek(rc.id); updWkBox(); if (rTab === 'week') renderWeekPlan(); else renderRecipes(); };
+$('rcWeek').onclick = () => { toggleWeek(rc.id); updWkBox(); if (rTab === 'week') renderWeekPlan(); else if (rTab === 'foryou') renderForYou(); else renderRecipes(); };
 $('rcWkMinus').onclick = () => { const w = inWeek(rc.id); if (w) { w.sv = Math.max(1, w.sv - 1); save('week'); updWkBox(); } };
 $('rcWkPlus').onclick = () => { const w = inWeek(rc.id); if (w) { w.sv = Math.min(40, w.sv + 1); save('week'); updWkBox(); } };
+
+// ---------------------------------------------------------------- recommendations ("For you")
+// learns from what you choose: added to this week (strongest), logged, favorited. Recent choices count more.
+const STAPLE = /^(Onions?|Garlic|Salt|Oil|Olive oil|Vegetable oil|Water|Spices|Sugars?|Butter|Wheat flour|Flour|Tomatoes|Tomato|Pepper|Peppers, sweet|Lemons?|Limes?|Egg|Milk|Cream|Stock|Soup|Honey|Vinegar|Ginger|Parsley|Coriander|Basil|Leavening|Vanilla|Carrots|Celery|Cornstarch|Baking)$/i;
+const featCache = new Map();
+function recipeFeats(r) {
+  if (featCache.has(r.id)) return featCache.get(r.id);
+  const f = new Map(), add = (k, w) => f.set(k, (f.get(k) || 0) + w);
+  if (r.area) add('a:' + r.area, 1);
+  if (r.cat && r.cat !== 'Miscellaneous') add('c:' + r.cat, 1.2);
+  add('m:' + r.meal, .4);
+  // main ingredients: the heaviest few that aren't kitchen staples, by USDA food family ("Beef", "Pasta", "Lentils")
+  const mains = new Map();
+  r.ing.forEach(i => { if (i.f == null) return; const fam = BANK[i.f][0].split(',')[0].trim(); if (!STAPLE.test(fam)) mains.set(fam, (mains.get(fam) || 0) + i.g); });
+  [...mains].sort((a, b) => b[1] - a[1]).slice(0, 3).forEach(([k], j) => add('i:' + k, .9 - j * .2));
+  r.tags.forEach(t => add('t:' + t, .25));
+  featCache.set(r.id, f); return f;
+}
+const featLabel = k => { const [t, v] = [k.slice(0, 1), k.slice(2)]; return t === 'a' ? v : t === 'c' ? v.toLowerCase() : t === 'i' ? v.replace(/^Crustaceans$/, 'shellfish').replace(/^Fish$/, 'fish').toLowerCase() : t === 't' ? (TAGLBL[v] || v).toLowerCase() : ''; };
+function liked() {
+  const now = Date.now(), w = new Map(), add = (id, x) => w.set(id, (w.get(id) || 0) + x);
+  const decay = at => Math.pow(.5, (now - at) / (30 * 864e5)); // half as much after 30 days
+  S.made.forEach(m => add(m.id, 3 * decay(m.at)));
+  S.week.forEach(x => { if (!S.made.some(m => m.id === x.id)) add(x.id, 3); });
+  S.entries.forEach(e => { if (e.recipe) add(e.recipe, 2 * decay(e.at || now)); });
+  S.favs.forEach(id => add(id, 2));
+  return [...w].map(([id, x]) => ({r: RECIPES.find(r => r.id === id), w: x})).filter(x => x.r && x.w > .05);
+}
+function tasteProfile(likes) {
+  const p = new Map();
+  likes.forEach(({r, w}) => recipeFeats(r).forEach((v, k) => p.set(k, (p.get(k) || 0) + v * w)));
+  const max = Math.max(1e-9, ...p.values()); p.forEach((v, k) => p.set(k, v / max));
+  return p;
+}
+function recommend() {
+  const likes = liked(); if (!likes.length) return {likes, list: []};
+  const prof = tasteProfile(likes), seen = new Set([...likes.map(x => x.r.id), ...S.nope]);
+  const recentWeek = new Set(S.week.map(w => w.id));
+  const cand = RECIPES.filter(r => !seen.has(r.id) && !recentWeek.has(r.id)).map(r => {
+    const g = goalScore(r); if (!fixable(r)) return null;
+    const f = recipeFeats(r); let sim = 0, norm = 0;
+    f.forEach((v, k) => { sim += v * (prof.get(k) || 0); norm += v; });
+    sim /= Math.sqrt(norm || 1);
+    // why: the liked recipe it overlaps with most, and the features they share
+    let best = null, bestS = 0;
+    likes.forEach(l => { const lf = recipeFeats(l.r); let s = 0; f.forEach((v, k) => { if (lf.has(k) && k[0] !== 'm' && k[0] !== 't') s += v * lf.get(k); }); s *= Math.sqrt(l.w); if (s > bestS) { bestS = s; best = l.r; } });
+    const shared = best ? [...f.keys()].filter(k => recipeFeats(best).has(k) && 'aci'.includes(k[0])).sort((a, b) => 'aci'.indexOf(a[0]) - 'aci'.indexOf(b[0])).map(featLabel).filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 3) : [];
+    return {r, ...g, sim, rs: sim + Math.tanh(g.s / 6) * .25 - g.cf * .3, because: best, shared};
+  }).filter(Boolean).sort((a, b) => b.rs - a.rs);
+  // keep it varied: each repeat of a cuisine or dish type costs a little
+  const out = [], cnt = new Map(), names = new Set(), pool = cand.slice(0, 160);
+  const nkey = r => r.name.toLowerCase().replace(/[^a-z]/g, '').replace(/(.)\1+/g, '$1'); // "Fettucine alfredo" = "Fettuccine Alfredo"
+  likes.forEach(l => names.add(nkey(l.r))); S.nope.forEach(id => { const r = RECIPES.find(x => x.id === id); if (r) names.add(nkey(r)); });
+  while (pool.length && out.length < 60) {
+    let bi = 0, bv = -1e9;
+    pool.forEach((x, i) => { const v = x.rs * Math.pow(.88, (cnt.get('a' + x.r.area) || 0) + (cnt.get('c' + x.r.cat) || 0)); if (v > bv) { bv = v; bi = i; } });
+    const [x] = pool.splice(bi, 1); if (names.has(nkey(x.r))) continue; names.add(nkey(x.r)); out.push(x);
+    cnt.set('a' + x.r.area, (cnt.get('a' + x.r.area) || 0) + 1); cnt.set('c' + x.r.cat, (cnt.get('c' + x.r.cat) || 0) + 1);
+  }
+  return {likes, list: out, prof};
+}
+let fyShow = 12;
+function renderForYou() {
+  const {likes, list, prof} = recommend();
+  if (!likes.length) {
+    $('fySum').textContent = '';
+    $('fyTaste').innerHTML = '';
+    $('fyList').innerHTML = `<div class="wkempty"><b>Your picks will show up here</b><p class="hint">Add recipes to “This week”, log them, or tap ♡ on the ones you like. Bite learns the cuisines, dishes and ingredients you go for and suggests more like them.</p><button class="btn ghost" data-rt="browse">Browse recipes</button></div>`;
+    return;
+  }
+  const top = prof ? [...prof].filter(([k]) => 'aci'.includes(k[0])).sort((a, b) => b[1] - a[1]).map(([k]) => featLabel(k)).filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 5) : [];
+  $('fySum').textContent = `From ${likes.length} recipe${likes.length > 1 ? 's' : ''} you chose`;
+  $('fyTaste').innerHTML = top.length ? `<p class="hint">You tend to go for</p><div class="tastechips">${top.map(t => `<span>${esc(cap(t))}</span>`).join('')}</div>` : '';
+  const shown = list.slice(0, fyShow);
+  $('fyList').innerHTML = shown.map(x => {
+    const {r, n} = x, wk = !!inWeek(r.id);
+    const why = x.because ? `Because you chose ${esc(x.because.name)}${x.shared.length ? ' · ' + esc(x.shared.join(' · ')) : ''}` : esc(x.shared.join(' · '));
+    return `<div class="fyrow"><button class="fyopen" data-r="${r.id}">${art(r, 'medium')}<div class="rbody"><b>${esc(r.name)}${wk ? '<span class="inwk">This week</span>' : ''}</b><div class="rmac"><span>${r0(n.kcal)} kcal</span><span>P ${r0(n.p)}</span><span>C ${r0(n.c)}</span><span>F ${r0(n.f)}</span></div><small class="why">${why}</small>${x.cf ? `<small>${x.cf} swap${x.cf > 1 ? 's' : ''} to fit your diet</small>` : ''}</div></button>
+      <div class="fyacts"><button class="btn ghost small${wk ? ' on' : ''}" data-wk="${r.id}">${wk ? '✓ This week' : '+ Make this week'}</button><button class="heart" data-fav="${r.id}" aria-label="Favorite">${S.favs.includes(r.id) ? '♥' : '♡'}</button><button class="link" data-nope="${r.id}">Not for me</button></div></div>`;
+  }).join('') + (list.length > fyShow ? `<button class="btn ghost" id="fyMore">Show more</button>` : '');
+}
+$('fyList').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'fyMore') { fyShow += 12; renderForYou(); }
+  if (b.dataset.nope) { const id = b.dataset.nope; S.nope.push(id); save('nope'); renderForYou(); toast('Hidden. You’ll see fewer like it.', () => { S.nope = S.nope.filter(x => x !== id); save('nope'); renderForYou(); }); }
+  if (b.dataset.rt) setTab(b.dataset.rt);
+};
 
 // ---------------------------------------------------------------- settings
 $('avoidSet').innerHTML = AVOID.map(([k, l]) => `<label><input type="checkbox" data-av="${k}">${l}</label>`).join('');

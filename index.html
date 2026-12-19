@@ -77,13 +77,21 @@
 <header class="rhead">
   <div class="wrap">
     <div class="top"><h1>Recipes</h1></div>
-    <div class="rtabs" id="rTabs" role="tablist"><button role="tab" data-rt="browse" class="on">Browse</button><button role="tab" data-rt="week">This week <b id="wkCount"></b></button></div>
+    <div class="rtabs" id="rTabs" role="tablist"><button role="tab" data-rt="browse" class="on">Browse</button><button role="tab" data-rt="foryou">For you</button><button role="tab" data-rt="week">This week <b id="wkCount"></b></button></div>
     <div id="rHeadBrowse">
       <p class="rsub" id="rSub">Matched to your goals</p>
       <input id="rSearch" type="search" placeholder="Search recipes or ingredients" aria-label="Search recipes" autocomplete="off">
     </div>
   </div>
 </header>
+<main class="wrap" id="rForYou" hidden>
+  <section>
+    <div class="sh"><h2>Recommended for you</h2><small id="fySum"></small></div>
+    <div id="fyTaste"></div>
+    <div id="fyList"></div>
+    <p class="note">Based on the recipes you add to this week, log and favorite, and matched to your goals and the foods you avoid.</p>
+  </section>
+</main>
 <main class="wrap" id="rWeek" hidden>
   <section>
     <div class="sh"><h2>Making this week</h2><small id="wkSum"></small></div>
