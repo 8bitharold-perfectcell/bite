@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bite">
+<meta name="theme-color" content="#ff5a36">
+<title>Bite</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="boot"><div class="bootlogo">Bite</div><div class="bootbar"><i id="bootBar"></i></div><p id="bootTxt">Loading your food bank…</p></div>
+
+<!-- ===================== TODAY ===================== -->
+<div class="page" id="pgToday">
+<header>
+  <div class="wrap">
+    <div class="top">
+      <h1>Bite</h1>
+      <div class="daynav"><button id="prev" aria-label="Previous day">‹</button><span id="dayLbl">Today</span><button id="next" aria-label="Next day">›</button></div>
+      <button class="iconbtn" id="setBtn" aria-label="Goals and settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+    </div>
+    <div class="ringrow">
+      <div class="ring">
+        <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="rgba(42,13,4,.15)" stroke-width="12"/><circle id="arc" cx="60" cy="60" r="50" fill="none" stroke="#2a0d04" stroke-width="12" stroke-linecap="round" stroke-dasharray="314.16" stroke-dashoffset="314.16"/></svg>
+        <div class="mid"><div class="big" id="left">0</div><div class="lbl" id="leftLbl">kcal left</div></div>
+      </div>
+      <div class="stats">
+        <div class="stat">Goal<b id="sGoal">0</b></div>
+        <div class="stat">Eaten<b id="sEat">0</b></div>
+        <div class="stat">Streak<b id="sStreak">0 days</b></div>
+      </div>
+    </div>
+    <div class="macros" id="macros"></div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="cta" id="surveyCta" hidden>
+    <h2>Get your personal targets</h2>
+    <p>A 2-minute health survey sets your calories, protein, carbs, fat and vitamins, adjusted for any conditions you've been diagnosed with.</p>
+    <button class="btn" id="startSurvey">Start the survey</button>
+  </div>
+  <div id="alerts"></div>
+  <section>
+    <div class="sh"><h2>Quick add again</h2><small>Tap to log</small></div>
+    <div class="recent" id="recent"></div>
+  </section>
+  <section id="meals"></section>
+  <section>
+    <div class="sh"><h2>Water</h2><small id="waterLbl"></small></div>
+    <div class="water" id="water"></div>
+    <p class="hint" id="waterNote" hidden></p>
+  </section>
+  <section>
+    <div class="sh"><h2>This week</h2><small id="weekAvg"></small></div>
+    <div class="week" id="week"></div>
+  </section>
+  <section>
+    <div class="sh"><h2>Vitamins and minerals</h2><small id="nutSub"></small></div>
+    <div class="card" id="nutrients"></div>
+  </section>
+  <section id="planSec" hidden>
+    <div class="sh"><h2>Your plan</h2><button class="link" id="editPlan">Retake survey</button></div>
+    <div class="card plan" id="plan"></div>
+  </section>
+</main>
+</div>
+
+<!-- ===================== RECIPES ===================== -->
+<div class="page" id="pgRecipes" hidden>
+<header class="rhead">
+  <div class="wrap">
+    <div class="top"><h1>Recipes</h1></div>
+    <p class="rsub" id="rSub">Matched to your goals</p>
+    <input id="rSearch" type="search" placeholder="Search recipes or ingredients" aria-label="Search recipes" autocomplete="off">
+  </div>
+</header>
+<main class="wrap">
+  <section id="rPickSec">
+    <div class="sh"><h2>Picked for you</h2><small id="rPickWhy"></small></div>
+    <div class="carousel" id="rPicks"></div>
+  </section>
+  <section>
+    <div class="chips" id="rMeal"></div>
+    <div class="chips" id="rTags"></div>
+    <div id="rList"></div>
+  </section>
+</main>
+</div>
+
+<!-- ===================== DOCK ===================== -->
+<nav class="dock"><div class="wrap">
+  <button data-go="today" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Today</button>
+  <button data-act="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>Search</button>
+  <button data-act="speak" class="main"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Speak</button>
+  <button data-act="scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 8v8M11 8v8M14 8v8M17 8v8"/></svg>Scan</button>
+  <button data-go="recipes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/></svg>Recipes</button>
+</div></nav>
+
+<!-- ===================== SHEETS ===================== -->
+<div class="scrim" id="scrim"></div>
+
+<!-- search -->
+<div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="srTitle" id="shSearch">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="srTitle">Add food</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <input id="q" type="search" placeholder="Search 12,900+ foods and restaurant items" aria-label="Search foods" autocomplete="off" enterkeyhint="search">
+    <div class="chips" id="srFilter">
+      <button data-f="all" class="on">All</button><button data-f="chain">Restaurants</button><button data-f="mine">My foods</button><button data-f="recent">Recent</button>
+    </div>
+    <div id="srList"></div>
+    <div class="srmore">
+      <button class="btn ghost" id="offBtn" hidden>Search packaged brands online</button>
+      <button class="btn ghost" id="newFoodBtn">Create a custom food</button>
+    </div>
+  </div>
+</div>
+
+<!-- food detail -->
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fdName" id="shFood">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="fdName">Food</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <p class="hint" id="fdSrc"></p>
+    <div class="row2">
+      <div><label for="fdAmt">Amount</label><input id="fdAmt" type="number" inputmode="decimal" step="any" value="1"></div>
+      <div><label for="fdUnit">Unit</label><select id="fdUnit"></select></div>
+    </div>
+    <div class="big4" id="fdMacros"></div>
+    <details class="micro"><summary>Vitamins and minerals</summary><div id="fdMicro"></div></details>
+    <div id="fdSwaps"></div>
+    <label for="fdMeal">Meal</label>
+    <select id="fdMeal"><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
+    <button class="btn" id="fdLog">Log it</button>
+    <button class="btn ghost" id="fdDel" hidden>Delete this custom food</button>
+  </div>
+</div>
+
+<!-- custom food -->
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="cfTitle" id="shCustom">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="cfTitle">Custom food</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <p class="hint" id="cfNote">Copy the numbers from the Nutrition Facts label for one serving.</p>
+    <label for="cfName">Name</label><input id="cfName" placeholder="Brand and product">
+    <div class="row2">
+      <div><label for="cfServ">Serving label</label><input id="cfServ" placeholder="1 bar"></div>
+      <div><label for="cfG">Serving grams</label><input id="cfG" type="number" inputmode="decimal" placeholder="40"></div>
+    </div>
+    <div class="row4">
+      <div><label for="cfK">Calories</label><input id="cfK" type="number" inputmode="decimal"></div>
+      <div><label for="cfP">Protein g</label><input id="cfP" type="number" inputmode="decimal"></div>
+      <div><label for="cfC">Carbs g</label><input id="cfC" type="number" inputmode="decimal"></div>
+      <div><label for="cfF">Fat g</label><input id="cfF" type="number" inputmode="decimal"></div>
+    </div>
+    <details class="micro"><summary>More from the label (optional)</summary>
+      <div class="row4">
+        <div><label for="cfFib">Fiber g</label><input id="cfFib" type="number" inputmode="decimal"></div>
+        <div><label for="cfSf">Sat fat g</label><input id="cfSf" type="number" inputmode="decimal"></div>
+        <div><label for="cfNa">Sodium mg</label><input id="cfNa" type="number" inputmode="decimal"></div>
+        <div><label for="cfK2">Potassium mg</label><input id="cfK2" type="number" inputmode="decimal"></div>
+        <div><label for="cfCa">Calcium mg</label><input id="cfCa" type="number" inputmode="decimal"></div>
+        <div><label for="cfFe">Iron mg</label><input id="cfFe" type="number" inputmode="decimal"></div>
+        <div><label for="cfVd">Vitamin D mcg</label><input id="cfVd" type="number" inputmode="decimal"></div>
+      </div>
+    </details>
+    <label for="cfCode">Barcode (optional)</label><input id="cfCode" inputmode="numeric">
+    <div class="status" id="cfStatus" role="status"></div>
+    <button class="btn" id="cfSave">Save food</button>
+  </div>
+</div>
+
+<!-- scanner -->
+<div class="scanner" id="scanner" hidden role="dialog" aria-modal="true" aria-label="Barcode scanner">
+  <video id="video" playsinline muted></video>
+  <div class="scanframe"><i></i></div>
+  <div class="scantop"><button class="x light" id="scanClose" aria-label="Close scanner">×</button></div>
+  <div class="scanbot"><p id="scanTxt">Point at a barcode</p><button class="btn ghost" id="scanType">Type the number instead</button></div>
+</div>
+
+<!-- speak -->
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="spTitle" id="shSpeak">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="spTitle">Say what you ate</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <button class="micbig" id="micBig" aria-label="Start or stop listening"><span class="pulse"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <p class="said" id="said" aria-live="polite">Listening…</p>
+    <p class="hint" id="spHint">Try: “two scrambled eggs, a slice of whole wheat toast and a medium banana”</p>
+    <details class="micro" id="spTypeBox"><summary>Type instead</summary><textarea id="spText" placeholder="2 eggs, 1 cup oatmeal, a banana"></textarea><button class="btn ghost" id="spParse">Find these foods</button></details>
+    <div id="spResults"></div>
+    <label for="spMeal" id="spMealL" hidden>Meal</label>
+    <select id="spMeal" hidden><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
+    <button class="btn" id="spLog" hidden>Log these</button>
+  </div>
+</div>
+
+<!-- pick a different match -->
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pkTitle" id="shPick">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="pkTitle">Choose the right food</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <input id="pkQ" type="search" aria-label="Search foods" autocomplete="off">
+    <div id="pkList"></div>
+  </div>
+</div>
+
+<!-- edit entry -->
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="edTitle" id="shEdit">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="edTitle">Edit</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <div class="row2">
+      <div><label for="edAmt">Amount</label><input id="edAmt" type="number" inputmode="decimal" step="any"></div>
+      <div><label for="edUnit">Unit</label><select id="edUnit"></select></div>
+    </div>
+    <p class="hint" id="edOut"></p>
+    <label for="edMeal">Meal</label>
+    <select id="edMeal"><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
+    <button class="btn" id="edSave">Save</button>
+  </div>
+</div>
+
+<!-- recipe -->
+<div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="rcName" id="shRecipe">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="rcName">Recipe</h2><button class="fav" id="rcFav" aria-label="Favorite">♡</button><button class="x" data-close aria-label="Close">×</button></div>
+    <p class="hint" id="rcMeta"></p>
+    <div class="tags" id="rcTags"></div>
+    <div class="servebox">
+      <div><b>Your portion</b><span class="hint" id="rcPortLbl"></span></div>
+      <div class="stepper"><button id="rcMinus" aria-label="Less">−</button><span id="rcPort">1</span><button id="rcPlus" aria-label="More">+</button></div>
+    </div>
+    <button class="link" id="rcFit">Fit to my remaining calories</button>
+    <div class="big4" id="rcMacros"></div>
+    <div id="rcWarn"></div>
+    <h3 id="rcIngH">Ingredients</h3>
+    <ul class="ings" id="rcIngs"></ul>
+    <h3>Steps</h3>
+    <ol class="steps" id="rcSteps"></ol>
+    <label for="rcMeal">Meal</label>
+    <select id="rcMeal"><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
+    <button class="btn" id="rcLog">Log my portion</button>
+    <p class="note">Nutrition is calculated from USDA FoodData Central values for each ingredient.</p>
+  </div>
+</div>
+
+<!-- settings -->
+<div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="setTitle" id="shSettings">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="setTitle">Goals and settings</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <button class="btn" id="setSurvey">Take the health survey</button>
+    <h3>Set targets yourself</h3>
+    <div class="row2">
+      <div><label for="gK">Daily calories</label><input id="gK" type="number" inputmode="numeric"></div>
+      <div><label for="gW">Water glasses (8 oz)</label><input id="gW" type="number" inputmode="numeric"></div>
+    </div>
+    <div class="row3">
+      <div><label for="gP">Protein g</label><input id="gP" type="number" inputmode="numeric"></div>
+      <div><label for="gC">Carbs g</label><input id="gC" type="number" inputmode="numeric"></div>
+      <div><label for="gF">Fat g</label><input id="gF" type="number" inputmode="numeric"></div>
+    </div>
+    <div class="row2">
+      <div><label for="gNa">Sodium limit mg</label><input id="gNa" type="number" inputmode="numeric"></div>
+      <div><label for="gFib">Fiber target g</label><input id="gFib" type="number" inputmode="numeric"></div>
+    </div>
+    <p class="hint">If your doctor gave you specific numbers, put them here. They override the survey.</p>
+    <button class="btn ghost" id="saveSet">Save targets</button>
+    <h3>Foods I avoid</h3>
+    <div class="checks" id="avoidSet"></div>
+    <h3>Barcode lookups</h3>
+    <label for="usdaKey">USDA API key (optional)</label>
+    <input id="usdaKey" placeholder="Leave blank to use the shared demo key" autocomplete="off">
+    <p class="hint">Barcodes are looked up in Open Food Facts first, then USDA's branded food database. A free personal key from api.data.gov allows many more USDA lookups.</p>
+    <h3>Backup</h3>
+    <p class="hint">Your log is stored only on this phone. Save a backup now and then.</p>
+    <div class="row2"><button class="btn ghost" id="expBtn">Copy backup</button><button class="btn ghost" id="impBtn">Restore backup</button></div>
+    <textarea id="impText" hidden placeholder="Paste a backup here"></textarea>
+    <button class="btn ghost" id="impGo" hidden>Restore from pasted backup</button>
+    <p class="note">Food data: USDA FoodData Central (public domain) and Open Food Facts (Open Database License). Restaurant items come from the chains' published US nutrition. Menus change, so check the chain's site for current values.</p>
+  </div>
+</div>
+
+<!-- survey -->
+<div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="svTitle" id="shSurvey">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="svTitle">Health survey</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <div class="prog"><i id="svProg"></i></div>
+    <p class="hint" id="svStepLbl"></p>
+
+    <div class="svstep" data-sv="0">
+      <h3>About you</h3>
+      <div class="seg"><label><input type="radio" name="units" value="imp" checked>US units (lb, ft)</label><label><input type="radio" name="units" value="met">Metric (kg, cm)</label></div>
+      <label>Sex at birth (used in the energy formulas)</label>
+      <div class="seg"><label><input type="radio" name="sex" value="f">Female</label><label><input type="radio" name="sex" value="m">Male</label></div>
+      <div class="row3">
+        <div><label for="svAge">Age</label><input id="svAge" type="number" inputmode="numeric" placeholder="30"></div>
+        <div class="imp"><label for="svFt">Height ft</label><input id="svFt" type="number" inputmode="numeric" placeholder="5"></div>
+        <div class="imp"><label for="svIn">in</label><input id="svIn" type="number" inputmode="numeric" placeholder="9"></div>
+        <div class="met" hidden><label for="svCm">Height cm</label><input id="svCm" type="number" inputmode="numeric" placeholder="175"></div>
+      </div>
+      <div class="row2">
+        <div><label for="svWt" id="svWtL">Weight lb</label><input id="svWt" type="number" inputmode="decimal" placeholder="165"></div>
+        <div><label for="svBf">Body fat % (optional)</label><input id="svBf" type="number" inputmode="decimal" placeholder="If known"></div>
+      </div>
+    </div>
+
+    <div class="svstep" data-sv="1">
+      <h3>Your goal</h3>
+      <div class="seg"><label><input type="radio" name="goal" value="lose">Lose fat</label><label><input type="radio" name="goal" value="keep" checked>Stay the same</label><label><input type="radio" name="goal" value="gain">Build muscle</label></div>
+      <div id="paceBox"><label for="svPace">How fast?</label><select id="svPace"></select></div>
+    </div>
+
+    <div class="svstep" data-sv="2">
+      <h3>Activity</h3>
+      <label for="svJob">On a typical day you're…</label>
+      <select id="svJob"><option value="1.2">Mostly sitting (desk job, studying)</option><option value="1.35">On your feet some (teacher, retail)</option><option value="1.5">On your feet all day (nurse, server)</option><option value="1.65">Doing physical labor (construction, farming)</option></select>
+      <label for="svEx">Workouts per week</label>
+      <select id="svEx"><option value="0">None</option><option value="0.08">1–2</option><option value="0.17">3–4</option><option value="0.26">5–6</option><option value="0.35">Daily or twice a day</option></select>
+      <label>Main type of exercise</label>
+      <div class="seg"><label><input type="radio" name="extype" value="cardio">Cardio</label><label><input type="radio" name="extype" value="weights">Weights</label><label><input type="radio" name="extype" value="mix" checked>A mix</label></div>
+      <label for="svSteps">Average daily steps (optional)</label>
+      <select id="svSteps"><option value="">Not sure</option><option value="3000">Under 5,000</option><option value="7000">5,000–9,000</option><option value="11000">10,000–12,000</option><option value="14000">Over 12,000</option></select>
+    </div>
+
+    <div class="svstep" data-sv="3">
+      <h3>How you eat</h3>
+      <label for="svDiet">Eating style</label>
+      <select id="svDiet"><option value="omni">Eat everything</option><option value="pesc">Pescatarian</option><option value="veg">Vegetarian</option><option value="vegan">Vegan</option><option value="lowcarb">Low carb</option><option value="keto">Keto</option><option value="med">Mediterranean</option></select>
+      <label>Foods you avoid (allergies or intolerances)</label>
+      <div class="checks" id="avoidSv"></div>
+      <label for="svAlc">Alcohol</label>
+      <select id="svAlc"><option value="0">Rarely or never</option><option value="1">A few drinks a week</option><option value="2">Most days</option></select>
+    </div>
+
+    <div class="svstep" data-sv="4">
+      <h3>Health</h3>
+      <div id="pregBox"><label for="svPreg">Pregnancy or breastfeeding</label>
+        <select id="svPreg"><option value="">Neither</option><option value="t1">Pregnant, 1st trimester</option><option value="t2">Pregnant, 2nd trimester</option><option value="t3">Pregnant, 3rd trimester</option><option value="bf">Breastfeeding</option></select></div>
+      <label>Conditions a doctor has diagnosed</label>
+      <div class="checks" id="condList"></div>
+      <label for="svMeds">Medications that affect diet (optional)</label>
+      <input id="svMeds" placeholder="Warfarin, metformin…">
+      <p class="hint">If your doctor gave you exact targets (like a sodium or fluid limit), enter them in Goals after the survey.</p>
+    </div>
+
+    <div class="svstep" data-sv="5"><h3>Your targets</h3><div id="svResult"></div></div>
+
+    <div class="status" id="svStatus" role="status"></div>
+    <div class="btns"><button class="btn ghost" id="svBack">Back</button><button class="btn" id="svNext">Next</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><span id="toastTxt"></span><button id="undoBtn">Undo</button></div>
+
+<script src="vendor/zxing.min.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>

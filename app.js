@@ -1,0 +1,1135 @@
+/* Bite — standalone calorie tracker. All data stays on this device. */
+'use strict';
+(() => {
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const r0 = n => Math.round(+n || 0);
+const r1 = n => Math.round((+n || 0) * 10) / 10;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
+const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+const NUT = ['kcal','p','c','f','fib','sfat','na','k','ca','fe','mg','vd','vc','b12','fol'];
+const MICRO = [
+  {k:'fib',n:'Fiber',u:'g'},{k:'k',n:'Potassium',u:'mg'},{k:'ca',n:'Calcium',u:'mg'},{k:'fe',n:'Iron',u:'mg'},
+  {k:'mg',n:'Magnesium',u:'mg'},{k:'vd',n:'Vitamin D',u:'mcg'},{k:'vc',n:'Vitamin C',u:'mg'},{k:'b12',n:'Vitamin B12',u:'mcg'},
+  {k:'fol',n:'Folate',u:'mcg'},{k:'na',n:'Sodium',u:'mg',max:1},{k:'sfat',n:'Saturated fat',u:'g',max:1}];
+const MK = MICRO.map(m => m.k);
+const SOURCES = {
+  fib:['beans, lentils, oats, raspberries, chia seeds, broccoli, whole-grain bread'],
+  k:['potatoes, beans, bananas, yogurt, spinach, avocado, salmon','potatoes, beans, bananas, soy milk, spinach, avocado'],
+  ca:['milk, yogurt, cheese, canned sardines or salmon with bones, calcium-set tofu','calcium-set tofu, fortified soy or oat milk, kale, bok choy, almonds, tahini'],
+  fe:['lean beef, chicken thighs, lentils, spinach, fortified cereal. Eat with vitamin C (peppers, citrus) to absorb more','lentils, chickpeas, tofu, pumpkin seeds, fortified cereal. Eat with vitamin C (peppers, citrus) to absorb more'],
+  mg:['pumpkin seeds, almonds, cashews, spinach, black beans, dark chocolate'],
+  vd:['salmon, trout, sardines, eggs, fortified milk. Food alone rarely covers vitamin D, so ask your doctor whether a supplement makes sense','fortified plant milk, UV-exposed mushrooms. Food alone rarely covers vitamin D, so ask your doctor whether a supplement makes sense'],
+  vc:['bell peppers, oranges, kiwi, strawberries, broccoli'],
+  b12:['fish, eggs, dairy, meat, fortified cereal','fortified plant milk and nutritional yeast. Vegans generally need a B12 supplement, so check with your doctor'],
+  fol:['leafy greens, lentils, asparagus, avocado, fortified grains'],
+  na:['Biggest sources: restaurant meals, deli meats, soups, sauces, bread. Check labels and cook more at home'],
+  sfat:['Swap butter for olive oil, fatty or processed meat for poultry, fish or beans, and full-fat dairy for lower-fat']};
+const CONDS = [
+  ['t2d','Type 2 diabetes or prediabetes'],['t1d','Type 1 diabetes'],['htn','High blood pressure'],
+  ['chol','High cholesterol or heart disease'],['ckd','Kidney disease (not on dialysis)'],['dial','Kidney disease on dialysis'],
+  ['masld','Fatty liver disease'],['pcos','PCOS'],['ibs','IBS'],['celiac','Celiac disease'],['gout','Gout'],
+  ['hypo','Underactive thyroid'],['osteo','Osteoporosis or osteopenia'],['anemia','Iron-deficiency anemia'],
+  ['lowd','Low vitamin D'],['lowb12','Low vitamin B12']];
+const AVOID = [['dairy','Dairy / lactose'],['gluten','Gluten / wheat'],['egg','Eggs'],['nut','Peanuts and tree nuts'],['soy','Soy'],['fish','Fish'],['shellfish','Shellfish']];
+
+// ---------------------------------------------------------------- storage
+const ls = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('bite.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('bite.' + k, JSON.stringify(v)); } catch { toast('Storage is full. Copy a backup in Settings.'); } }
+};
+const S = {
+  goals: ls.get('goals', {kcal:2200,p:140,c:230,f:75,water:8}),
+  profile: ls.get('profile', null), plan: ls.get('plan', null),
+  entries: ls.get('entries', []), water: ls.get('water', {}), myFoods: ls.get('myFoods', []),
+  favs: ls.get('favs', []), rswaps: ls.get('rswaps', {}), dismissed: ls.get('dismissed', {}),
+  avoid: ls.get('avoid', []), usdaKey: ls.get('usdaKey', ''), uses: ls.get('uses', {}),
+};
+function save(...keys) { (keys.length ? keys : Object.keys(S)).forEach(k => ls.set(k, S[k])); }
+
+// ---------------------------------------------------------------- food bank
+let BANK = [], RECIPES = [], SWAPS = {}, KEYWORDS = [];
+const today = () => key(new Date());
+let day = new Date();
+
+function unitsFrom(portions, per) {
+  if (per === 'item') return portions.map(([l]) => [l.replace(/^1\s+/, ''), null]);
+  const out = [], seen = new Set();
+  for (const [label, g] of portions) {
+    if (!g || /guideline|cubic|linear|surface|school/i.test(label)) continue;
+    const m = label.match(/^(\d+(?:\.\d+)?|\d+\/\d+)\s*(.*)$/);
+    let amt = 1, rest = label;
+    if (m) { amt = m[1].includes('/') ? m[1].split('/').reduce((a, b) => a / b) : +m[1]; rest = m[2] || 'serving'; }
+    if (!amt) continue;
+    const per1 = Math.round(g / amt * 10) / 10;
+    const lbl = rest.trim();
+    if (seen.has(lbl.toLowerCase())) continue;
+    seen.add(lbl.toLowerCase());
+    out.push([lbl, per1]);
+  }
+  out.push(['g', 1]); if (!seen.has('oz')) out.push(['oz', 28.35]);
+  return out;
+}
+function bankFood(i) {
+  const row = BANK[i];
+  if (!row) return null;
+  const per = row[1] === 'chain' ? 'item' : '100g';
+  return {id: 'b' + i, name: row[0], src: row[1], cat: row[2], v: row.slice(3, 3 + NUT.length), per, units: unitsFrom(row[3 + NUT.length], per)};
+}
+function getFood(id) {
+  if (!id) return null;
+  if (id[0] === 'b') return bankFood(+id.slice(1));
+  return S.myFoods.find(f => f.id === id) || null;
+}
+// nutrients for an amount of a unit
+function calc(food, amt, ui) {
+  const u = food.units[ui] || food.units[0];
+  const mult = food.per === 'item' ? amt : amt * u[1] / 100;
+  const o = {g: food.per === 'item' ? null : amt * u[1]};
+  NUT.forEach((k, j) => o[k] = food.v[j] == null ? null : food.v[j] * mult);
+  return o;
+}
+const gIdx = f => f.units.findIndex(u => u[0] === 'g');
+const srcLabel = s => ({found:'USDA Foundation', fndds:'USDA FNDDS', sr:'USDA SR Legacy', chain:'Restaurant', label:'Product label', custom:'My food', off:'Open Food Facts', usda:'USDA Branded'}[s] || '');
+
+// ---------------------------------------------------------------- search
+let IDX = [];
+const SYN = {fries:'french fries', oj:'orange juice', pb:'peanut butter', mcdonalds:"mcdonald's", mcds:"mcdonald's", chickfila:'chick-fil-a', 'chick fil a':'chick-fil-a', soda:'soft drink', pop:'soft drink', coke:'cola', 'diet coke':'cola diet', sprite:'soft drink fruit flavored', pepsi:'cola', tater:'potato', yoghurt:'yogurt', donut:'doughnut', bbq:'barbecue', hamburger:'hamburger'};
+const STOP = new Set(['a','an','the','of','with','and','some','my','i','had','ate','for','in','on','to','plus','little','bit','piece','pieces','from','at','size','sized','order','ordered','got','get','serving','servings','portion']);
+const tokz = s => s.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9%]+/).filter(Boolean);
+const GENERIC = /^(fish|soft drink|beverages|crustaceans|mollusks|cereals ready-to-eat|candies|spices|game meat|alcoholic beverage)$/i;
+const DRIED = new Set(['dried','dehydrated','powder','dry','freeze','flour','frozen','canned','concentrate']);
+const PRODUCE = /fruit|vegetable|banana|apple|citrus|berr|melon|grape|peach|pear|tomato|lettuce|potato|onion|pepper/i;
+function buildIndex() {
+  IDX = BANK.map(r => {
+    const n = r[0].toLowerCase(), parts = n.split(',');
+    let t = tokz(n), seg = tokz(parts[0]).length;
+    // restaurant items: match on the item name first, then the chain name
+    let chainT = null;
+    if (r[1] === 'chain') { const chain = tokz(parts[0]), item = tokz(parts.slice(1).join(' ')); t = [...item, ...chain]; seg = item.length; chainT = chain; }
+    // "Fish, salmon, ..." / "Soft drink, cola": the useful word is the second one
+    else if (GENERIC.test(parts[0].trim()) && parts.length > 1) { const g = tokz(parts[0]), rest = tokz(parts.slice(1).join(' ')); t = [...rest, ...g]; seg = tokz(parts[1]).length; }
+    let bonus = 0;
+    if (t.includes('raw') && PRODUCE.test(r[2] + ' ' + parts[0])) bonus += .8;
+    if (t.includes('nfs') || t.includes('ns') || t.includes('plain')) bonus += .8;
+    const odd = t.filter(w => DRIED.has(w));
+    return {t, seg, len: t.length, src: r[1], bonus, chainT, odd};
+  });
+}
+function qTokens(q) {
+  q = ' ' + q.toLowerCase() + ' ';
+  for (const [a, b] of Object.entries(SYN)) q = q.replace(new RegExp('\\b' + a.replace(/ /g, '\\s+') + '\\b', 'g'), b);
+  return tokz(q).filter(t => !STOP.has(t));
+}
+function tokMatch(qt, nt) {
+  if (nt.startsWith(qt)) return true;
+  if (qt.length > 3) {
+    if (qt.endsWith('ies') && nt.startsWith(qt.slice(0, -3) + 'y')) return true;
+    const b = qt.replace(/(es|s)$/, '');
+    if (b.length > 2 && nt.startsWith(b)) return true;
+  }
+  return false;
+}
+const sing = w => w.replace(/(ies)$/, 'y').replace(/(es|s)$/, '');
+function scoreTokens(qt, t, seg) {
+  let sc = 0; const used = new Set();
+  for (const q of qt) {
+    let best = -1;
+    for (let j = 0; j < t.length; j++) if (tokMatch(q, t[j])) { best = j; break; }
+    if (best < 0) return null;
+    used.add(best);
+    sc += best === 0 ? 3 : best < seg ? 2 : 1;
+    if (t[best] === q || sing(t[best]) === sing(q)) sc += 0.6; else sc -= 0.8;
+  }
+  // words in the core name (before the first comma) that weren't asked for
+  for (let j = 0; j < Math.min(seg, t.length); j++) if (!used.has(j)) sc -= 1.2;
+  return sc;
+}
+const SRCB = {found: 0, fndds: .6, sr: 0, chain: -1.2}; // FNDDS has the most complete vitamins and portions
+function search(q, filter = 'all', limit = 40) {
+  const qt = qTokens(q);
+  const out = [];
+  if (filter !== 'chain' && filter !== 'all-bank') {
+    for (const f of S.myFoods) {
+      const sc = qt.length ? scoreTokens(qt, tokz(f.name), 99) : 1;
+      if (sc != null) out.push({id: f.id, sc: sc + 2 + Math.min(S.uses[f.id] || 0, 5)});
+    }
+  }
+  if (filter === 'mine') return out.sort((a, b) => b.sc - a.sc).slice(0, limit);
+  if (!qt.length) return out.slice(0, limit);
+  const wantChain = filter === 'chain';
+  for (let i = 0; i < IDX.length; i++) {
+    const x = IDX[i];
+    if (wantChain && x.src !== 'chain') continue;
+    const sc = scoreTokens(qt, x.t, x.seg);
+    if (sc == null) continue;
+    const id = 'b' + i;
+    const cb = x.chainT && qt.some(q => x.chainT.some(c => tokMatch(q, c))) ? 2.7 : 0;
+    const oddP = x.odd.length && !x.odd.some(w => qt.some(q => tokMatch(q, w))) ? 1.2 : 0;
+    out.push({id, sc: sc - x.len * 0.08 - oddP + x.bonus + cb + (SRCB[x.src] || 0) + Math.min(S.uses[id] || 0, 5) * 1.5});
+  }
+  out.sort((a, b) => b.sc - a.sc);
+  return out.slice(0, limit);
+}
+
+// ---------------------------------------------------------------- boot
+async function fetchJSON(url, onBytes) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(url + ' ' + res.status);
+  if (!res.body || !onBytes) return res.json();
+  const rd = res.body.getReader(); const parts = []; let n = 0;
+  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(n); }
+  const all = new Uint8Array(n); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+  return JSON.parse(new TextDecoder().decode(all));
+}
+async function boot() {
+  try {
+    const [fb, rc] = await Promise.all([
+      fetchJSON('data/foods.json', n => { $('bootBar').style.width = Math.min(95, n / 2.7e6 * 95) + '%'; $('bootTxt').textContent = `Loading your food bank… ${(n / 1e6).toFixed(1)} MB`; }),
+      fetchJSON('data/recipes.json')]);
+    BANK = fb.foods; RECIPES = rc.recipes; SWAPS = rc.swaps; KEYWORDS = rc.keywords.map(([p, c]) => [new RegExp(p, 'i'), c]);
+    buildIndex();
+    $('bootBar').style.width = '100%';
+    $('boot').style.opacity = 0; setTimeout(() => $('boot').hidden = true, 300);
+    renderAll();
+  } catch (e) {
+    console.error(e);
+    $('bootTxt').textContent = 'Couldn’t load the food bank. Check your connection and reopen Bite.';
+  }
+}
+
+// ---------------------------------------------------------------- plan helpers
+function defaultMicro(kcal) { return {fib:{v:r0(kcal/1000*14)},k:{v:3000},ca:{v:1000},fe:{v:12},mg:{v:360},vd:{v:15},vc:{v:80},b12:{v:2.4},fol:{v:400},na:{v:2300,max:1},sfat:{v:r0(kcal*.1/9),max:1}}; }
+const micro = () => S.plan?.micro || defaultMicro(S.goals.kcal);
+const prio = () => S.plan?.prio || [];
+const conds = () => S.profile?.conds || [];
+function avoidSet() {
+  const a = new Set(S.avoid);
+  const d = S.profile?.diet;
+  if (d === 'vegan') ['meat','fish','shellfish','egg','dairy','honey'].forEach(x => a.add(x));
+  if (d === 'veg') ['meat','fish','shellfish'].forEach(x => a.add(x));
+  if (d === 'pesc') a.add('meat');
+  if (conds().includes('celiac')) a.add('gluten');
+  if (a.has('fish')) a.add('fish');
+  return a;
+}
+// swap tags that matter for this person, most important first
+function needTags() {
+  const a = avoidSet(), t = [];
+  if (a.has('dairy')) t.push('dairy-free');
+  if (a.has('gluten')) t.push('gluten-free');
+  if (a.has('egg')) t.push('egg-free');
+  if (a.has('nut')) t.push('nut-free');
+  if (a.has('meat')) t.push('vegetarian');
+  if (a.has('dairy') && a.has('egg') && a.has('meat')) t.push('vegan');
+  if (a.has('shellfish')) t.push('shellfish-free');
+  const c = conds(), d = S.profile?.diet;
+  if (c.includes('t2d') || c.includes('pcos') || d === 'keto' || d === 'lowcarb') t.push('low-carb');
+  if (c.includes('htn') || c.includes('ckd') || c.includes('dial')) t.push('low-sodium');
+  if (c.includes('chol')) t.push('heart', 'low-fat');
+  if (S.profile?.goal === 'lose') t.push('low-fat', 'high-protein');
+  if (S.profile?.goal === 'gain') t.push('high-protein');
+  t.push('fiber');
+  return [...new Set(t)];
+}
+
+// ---------------------------------------------------------------- today
+function dayEntries(k = key(day)) { return S.entries.filter(e => e.day === k); }
+function totals(list) { const t = {kcal:0,p:0,c:0,f:0}; list.forEach(e => { t.kcal += +e.kcal||0; t.p += +e.p||0; t.c += +e.c||0; t.f += +e.f||0; }); return t; }
+function dayLabel() { const k = key(day), t = today(), y = key(addDays(new Date(), -1)); return k === t ? 'Today' : k === y ? 'Yesterday' : day.toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short'}); }
+function streak() { let n = 0, d = new Date(); if (!S.entries.some(e => e.day === key(d))) d = addDays(d, -1); while (S.entries.some(e => e.day === key(d))) { n++; d = addDays(d, -1); } return n; }
+// per nutrient: average over completed days in the last 7 where every entry has that nutrient
+function microAvg() {
+  const days = [];
+  for (let i = 1; i <= 7; i++) { const l = dayEntries(key(addDays(new Date(), -i))); if (l.length && totals(l).kcal > S.goals.kcal * .5) days.push(l); }
+  const avg = {}, n = {};
+  for (const k of MK) {
+    // count a day when foods with data for this nutrient make up at least 65% of its calories,
+    // and scale up for the rest (restaurant items often list only a few nutrients)
+    let sum = 0, cnt = 0;
+    for (const l of days) {
+      const tot = l.reduce((a, e) => a + (+e.kcal || 0), 0), has = l.filter(e => e.m && e.m[k] != null);
+      const cov = has.reduce((a, e) => a + (+e.kcal || 0), 0);
+      if (tot > 0 && cov / tot >= .65) { sum += has.reduce((a, e) => a + e.m[k], 0) * tot / cov; cnt++; }
+    }
+    n[k] = cnt; avg[k] = cnt ? sum / cnt : 0;
+  }
+  return {avg, n, days: days.length};
+}
+function nutStatus(k, v) { const t = micro()[k]; if (!t || t.skip) return ''; const r = v / t.v; return t.max ? (r > 1 ? 'high' : '') : (r < .7 ? 'low' : ''); }
+
+function renderToday() {
+  const list = dayEntries(), t = totals(list), g = S.goals, left = g.kcal - t.kcal;
+  $('dayLbl').textContent = dayLabel();
+  $('next').disabled = key(day) >= today(); $('next').style.opacity = $('next').disabled ? .35 : 1;
+  $('left').textContent = Math.abs(r0(left)).toLocaleString();
+  $('leftLbl').textContent = left >= 0 ? 'kcal left' : 'kcal over';
+  $('arc').style.strokeDashoffset = 314.16 * (1 - Math.min(1, t.kcal / g.kcal || 0));
+  $('sGoal').textContent = r0(g.kcal).toLocaleString();
+  $('sEat').textContent = r0(t.kcal).toLocaleString();
+  const s = streak(); $('sStreak').textContent = s + (s === 1 ? ' day' : ' days');
+  $('macros').innerHTML = [['Protein','p'],['Carbs','c'],['Fat','f']].map(([n, k]) => `<div class="mac"><div class="t">${n}</div><div class="v">${r0(t[k])}<small> / ${r0(g[k])}g</small></div><div class="bar"><i style="width:${Math.min(100, t[k] / g[k] * 100 || 0)}%"></i></div></div>`).join('');
+  const carbMeal = conds().some(c => c === 't1d' || c === 't2d');
+  $('meals').innerHTML = MEALS.map(m => {
+    const it = list.filter(e => e.meal === m), mt = totals(it);
+    return `<div class="meal"><div class="mh"><h3>${m}</h3><span class="k">${r0(mt.kcal)} kcal${carbMeal ? `<br>${r0(mt.c)} g carbs` : ''}</span><button class="add" data-add="${m}" aria-label="Add to ${m}">+</button></div>${it.length ? it.map(e => `<div class="item"><button class="edit" data-ed="${esc(e.id)}"><div class="n"><div>${esc(e.name)}</div><small>${esc(e.qty)} · P ${r0(e.p)} · C ${r0(e.c)} · F ${r0(e.f)}</small></div><span class="kc">${r0(e.kcal)}</span></button><button class="del" data-del="${esc(e.id)}" aria-label="Delete ${esc(e.name)}">×</button></div>`).join('') : '<div class="empty">Nothing yet</div>'}</div>`;
+  }).join('');
+  const w = S.water[key(day)] || 0, wg = g.water || 8;
+  $('water').innerHTML = Array.from({length: wg}, (_, i) => `<button class="glass${i < w ? ' on' : ''}" data-w="${i}" aria-label="Glass ${i + 1}"><i></i></button>`).join('');
+  $('waterLbl').textContent = `${w} of ${wg} glasses`;
+  const fl = conds().includes('dial'); $('waterNote').hidden = !fl; $('waterNote').textContent = fl ? 'On dialysis, follow the fluid limit your care team gave you. Change the glass count in Settings.' : '';
+  $('surveyCta').hidden = !!S.profile;
+  renderWeek(); renderRecent(); renderNutrients(); renderPlan();
+}
+function renderWeek() {
+  const days = Array.from({length: 7}, (_, i) => addDays(day, i - 6)), vals = days.map(d => totals(dayEntries(key(d))).kcal);
+  const max = Math.max(S.goals.kcal * 1.25, ...vals), logged = vals.filter(v => v > 0);
+  $('week').innerHTML = `<div class="goalline" style="bottom:calc(30px + ${S.goals.kcal / max} * (100% - 44px))"></div>` + days.map((d, i) => `<div class="wk${vals[i] > S.goals.kcal ? ' over' : ''}${key(d) === key(day) ? ' today' : ''}"><i style="height:${vals[i] / max * 100}%"></i><span>${d.toLocaleDateString(undefined, {weekday:'narrow'})}</span></div>`).join('');
+  $('weekAvg').textContent = logged.length ? `Avg ${r0(logged.reduce((a, b) => a + b, 0) / logged.length).toLocaleString()} kcal` : '';
+}
+let recentItems = [];
+function renderRecent() {
+  const seen = new Map();
+  [...S.entries].sort((a, b) => (b.at || 0) - (a.at || 0)).forEach(e => { const k = e.name.toLowerCase(); if (!seen.has(k)) seen.set(k, e); });
+  recentItems = [...seen.values()].slice(0, 12);
+  $('recent').innerHTML = recentItems.length ? recentItems.map((e, i) => `<button class="chip" data-re="${i}">${esc(e.name)}<b>${r0(e.kcal)}</b></button>`).join('') : '<span class="empty">Foods you log show up here for one-tap logging</span>';
+}
+function renderNutrients() {
+  const {avg, n, days} = microAvg(), mt = micro();
+  $('nutSub').textContent = days ? `Average of last ${days} full day${days > 1 ? 's' : ''}` : '';
+  if (!days) { $('nutrients').innerHTML = '<div class="empty">Log a full day of food and your vitamin and mineral intake shows up here.</div>'; $('alerts').innerHTML = ''; return; }
+  $('nutrients').innerHTML = MICRO.filter(m => mt[m.k] && !mt[m.k].skip).map(m => {
+    const t = mt[m.k], v = avg[m.k];
+    if (!n[m.k]) return `<div class="nut"><span>${m.n}</span><div class="bar"><i style="width:0"></i></div><span>no data yet</span></div>`;
+    return `<div class="nut ${nutStatus(m.k, v)}"><span>${m.n}${prio().includes(m.k) ? ' ★' : ''}</span><div class="bar"><i style="width:${Math.min(100, v / t.v * 100)}%"></i></div><span>${fmt(v)} / ${t.max ? 'max ' : ''}${fmt(t.v)} ${m.u}</span></div>`;
+  }).join('') + (prio().length ? '<p class="note">★ A priority for you, based on your survey.</p>' : '') + '<p class="note">Restaurant items and some products only list a few nutrients, so days with them can leave gaps.</p>';
+  renderAlerts(avg, n);
+}
+function renderAlerts(avg, n) {
+  const plant = ['vegan','veg'].includes(S.profile?.diet), now = Date.now();
+  const list = MICRO.filter(m => n[m.k] >= 3 && !(S.dismissed[m.k] > now)).map(m => ({m, st: nutStatus(m.k, avg[m.k]), v: avg[m.k], t: micro()[m.k], days: n[m.k]})).filter(x => x.st);
+  list.sort((a, b) => (prio().includes(b.m.k) - prio().includes(a.m.k)) || (a.v / a.t.v - b.v / b.t.v));
+  $('alerts').innerHTML = list.slice(0, 2).map(({m, st, v, t, days}) => {
+    const src = SOURCES[m.k], tip = (plant && src[1]) || src[0], nm = /^Vitamin/.test(m.n) ? m.n : m.n.toLowerCase();
+    return `<div class="alert ${st === 'high' ? 'hi' : ''}"><b>${st === 'low' ? `You're low on ${nm}` : `${m.n} is running high`}</b><p>Over your last ${days} full days you averaged ${fmt(v)} ${m.u} a day. ${st === 'low' ? 'Your target is' : 'Your limit is'} ${fmt(t.v)} ${m.u}.</p><p data-tip="${m.k}" hidden>${st === 'low' ? 'Good sources: ' : ''}${esc(tip)}.</p><div class="acts"><button data-show="${m.k}">${st === 'low' ? 'Foods that help' : 'How to cut back'}</button><button data-dis="${m.k}">Hide for a week</button></div></div>`;
+  }).join('');
+}
+function renderPlan() {
+  $('planSec').hidden = !S.plan; if (!S.plan) return;
+  $('plan').innerHTML = `<ul>${S.plan.notes.map(x => `<li>${esc(x.t)}${x.why ? ` <small>${esc(x.why)}</small>` : ''}</li>`).join('')}</ul>${(S.plan.warn || []).map(w => `<p class="note" style="color:var(--warn)">${esc(w)}</p>`).join('')}<p class="note">These targets are estimates built from standard guidelines. They don't replace advice from your doctor or a registered dietitian.</p>`;
+}
+
+// ---------------------------------------------------------------- logging
+let lastAdded = [];
+const newId = () => 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function makeEntry(food, amt, ui, meal) {
+  const n = calc(food, amt, ui), u = food.units[ui] || food.units[0];
+  const qty = `${r1(amt)} ${u[0]}${n.g && u[0] !== 'g' ? ` (${r0(n.g)} g)` : ''}`;
+  const m = {}; MK.forEach(k => m[k] = n[k] == null ? null : r1(n[k]));
+  return {id: newId(), day: key(day), meal, name: food.name, qty, amt, ui, fid: food.id, snap: food.id[0] === 'b' ? null : {v: food.v, per: food.per, units: food.units, name: food.name},
+          g: n.g ? r1(n.g) : null, kcal: r0(n.kcal), p: r1(n.p), c: r1(n.c), f: r1(n.f), m, at: Date.now()};
+}
+function addEntries(list, msg) {
+  S.entries.push(...list); lastAdded = list;
+  list.forEach(e => { if (e.fid) S.uses[e.fid] = (S.uses[e.fid] || 0) + 1; });
+  save('entries', 'uses'); renderToday();
+  toast(msg || `Added ${r0(totals(list).kcal)} kcal`, () => { const ids = new Set(list.map(e => e.id)); S.entries = S.entries.filter(e => !ids.has(e.id)); save('entries'); renderToday(); });
+}
+function entryFood(e) { return getFood(e.fid) || (e.snap ? {id: e.fid, ...e.snap} : null); }
+function guessMeal() { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 21 ? 'Dinner' : 'Snacks'; }
+let tt, undoFn = null;
+function toast(msg, undo) {
+  $('toastTxt').textContent = msg; undoFn = undo || null; $('undoBtn').hidden = !undoFn;
+  $('toast').classList.add('show'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('show'), 4200);
+}
+$('undoBtn').onclick = () => { undoFn && undoFn(); undoFn = null; $('toast').classList.remove('show'); };
+
+// ---------------------------------------------------------------- sheets
+const stack = [];
+function show(id) {
+  const el = $(id);
+  if (!stack.includes(id)) stack.push(id);
+  stack.forEach((s, i) => $(s).classList.toggle('up', i === stack.length - 1 && i > 0));
+  el.classList.add('on'); el.scrollTop = 0; $('scrim').classList.add('on');
+}
+function hide(id) {
+  const i = stack.indexOf(id); if (i < 0) return;
+  stack.splice(i, 1); $(id).classList.remove('on', 'up');
+  if (id === 'shSpeak') stopRec();
+  if (!stack.length) $('scrim').classList.remove('on');
+}
+const hideTop = () => stack.length && hide(stack[stack.length - 1]);
+const hideAll = () => [...stack].forEach(hide);
+$('scrim').onclick = hideTop;
+document.addEventListener('click', e => { const b = e.target.closest('[data-close]'); if (b) hide(b.closest('.sheet').id); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('scanner').hidden) closeScanner(); else hideTop(); } });
+
+// ---------------------------------------------------------------- search sheet
+let srFilter = 'all', srMeal = null;
+function openSearch(meal) { srMeal = meal || null; $('q').value = ''; srFilter = 'all'; setChips(); renderSearch(); show('shSearch'); setTimeout(() => $('q').focus(), 320); }
+function setChips() { document.querySelectorAll('#srFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === srFilter)); }
+function foodRow(f, extra = '') {
+  const [ui, amt] = defaultUnit(f), u = f.units[ui], n = calc(f, amt, ui);
+  const b = f.src === 'chain' ? '<span class="badge">Restaurant</span>' : f.id[0] === 'c' ? `<span class="badge b2">${f.src === 'off' || f.src === 'usda' ? 'Scanned' : 'Mine'}</span>` : '';
+  return `<button class="res" data-fid="${esc(f.id)}"${extra}><div class="n"><div>${b}${esc(f.name)}</div><small>${amt} ${esc(u[0])}${u[1] && u[0] !== 'g' ? ` (${r0(u[1])} g)` : ''} · P ${r1(n.p)} · C ${r1(n.c)} · F ${r1(n.f)}</small></div><span class="kc">${r0(n.kcal)} kcal</span></button>`;
+}
+function renderSearch() {
+  const q = $('q').value.trim();
+  let ids;
+  if (srFilter === 'recent') {
+    const seen = new Set(); ids = [];
+    [...S.entries].sort((a, b) => b.at - a.at).forEach(e => { if (e.fid && !seen.has(e.fid) && getFood(e.fid)) { seen.add(e.fid); ids.push(e.fid); } });
+    if (q) { const qt = qTokens(q); ids = ids.filter(id => scoreTokens(qt, tokz(getFood(id).name), 99) != null); }
+    ids = ids.slice(0, 40);
+  } else if (!q && srFilter === 'all') {
+    $('srList').innerHTML = '<p class="hint">Type a food, brand or restaurant item, like “greek yogurt”, “big mac” or “chipotle chicken”.</p>';
+    $('offBtn').hidden = true; return;
+  } else ids = search(q, srFilter).map(x => x.id);
+  $('srList').innerHTML = ids.length ? ids.map(id => foodRow(getFood(id))).join('') : `<p class="hint">${q ? 'No matches in the food bank.' : 'Nothing here yet.'}</p>`;
+  $('offBtn').hidden = !q || srFilter === 'mine' || srFilter === 'recent';
+}
+let srT;
+$('q').oninput = () => { clearTimeout(srT); srT = setTimeout(renderSearch, 120); };
+$('srFilter').onclick = e => { const b = e.target.closest('button'); if (!b) return; srFilter = b.dataset.f; setChips(); renderSearch(); };
+$('srList').onclick = e => { const b = e.target.closest('[data-fid]'); if (b) openFood(getFood(b.dataset.fid)); };
+$('newFoodBtn').onclick = () => openCustom({name: $('q').value.trim()});
+
+// online search for packaged products (Open Food Facts)
+$('offBtn').onclick = async () => {
+  const q = $('q').value.trim(); if (!q) return;
+  $('offBtn').disabled = true; $('offBtn').textContent = 'Searching Open Food Facts…';
+  try {
+    const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&fields=code,product_name,brands,serving_size,serving_quantity,nutriments`;
+    const d = await (await fetch(url)).json();
+    const foods = (d.products || []).map(p => offFood(p, p.code)).filter(Boolean);
+    window._off = foods;
+    $('srList').insertAdjacentHTML('afterbegin', foods.length ? `<p class="hint">From Open Food Facts (tap to view and save):</p>` + foods.map((f, i) => foodRow(f, ` data-off="${i}"`)).join('') + '<p class="hint">From the food bank:</p>' : '<p class="hint">Nothing found online either. You can create a custom food from the label.</p>');
+  } catch { toast('Couldn’t reach Open Food Facts. Are you online?'); }
+  $('offBtn').disabled = false; $('offBtn').textContent = 'Search packaged brands online';
+};
+$('srList').addEventListener('click', e => { const b = e.target.closest('[data-off]'); if (b) { e.stopPropagation(); const f = window._off[+b.dataset.off]; openFood(f); } }, true);
+
+// ---------------------------------------------------------------- food detail
+let fd = null; // {food, editing}
+function openFood(food, meal, amt, ui) {
+  if (!food) return;
+  fd = {food};
+  $('fdName').textContent = food.name;
+  $('fdSrc').textContent = srcLabel(food.src) + (food.src === 'chain' ? ' · published nutrition, check the chain for current values' : food.per === '100g' ? '' : '');
+  $('fdUnit').innerHTML = food.units.map((u, i) => `<option value="${i}">${esc(u[0])}${u[1] && u[0] !== 'g' && u[0] !== 'oz' ? ` (${r0(u[1])} g)` : ''}</option>`).join('');
+  const du = defaultUnit(food);
+  $('fdUnit').value = String(ui ?? du[0]); $('fdAmt').value = amt ?? du[1];
+  $('fdMeal').value = meal || srMeal || guessMeal();
+  $('fdDel').hidden = food.id[0] !== 'c' || !S.myFoods.some(f => f.id === food.id);
+  updFood(); renderFoodSwaps(food);
+  show('shFood');
+}
+function updFood() {
+  const f = fd.food, n = calc(f, +$('fdAmt').value || 0, +$('fdUnit').value);
+  $('fdMacros').innerHTML = `<div><b>${r0(n.kcal)}</b>kcal</div><div><b>${r1(n.p)}g</b>protein</div><div><b>${r1(n.c)}g</b>carbs</div><div><b>${r1(n.f)}g</b>fat</div>`;
+  $('fdMicro').innerHTML = MICRO.map(m => `<div class="nut"><span>${m.n}</span><span></span><span>${n[m.k] == null ? '—' : fmt(n[m.k]) + ' ' + m.u}</span></div>`).join('') + (n.g ? `<p class="note">${r0(n.g)} g total</p>` : '');
+}
+$('fdAmt').oninput = updFood; $('fdUnit').onchange = updFood;
+$('fdLog').onclick = () => {
+  const f = fd.food, amt = +$('fdAmt').value; if (!(amt > 0)) return toast('Enter an amount');
+  if (f.id[0] === 'c' && !S.myFoods.some(x => x.id === f.id)) { S.myFoods.push(f); save('myFoods'); }
+  addEntries([makeEntry(f, amt, +$('fdUnit').value, $('fdMeal').value)], `Added ${f.name.split(',')[0]} to ${$('fdMeal').value}`);
+  hideAll();
+};
+$('fdDel').onclick = () => { S.myFoods = S.myFoods.filter(f => f.id !== fd.food.id); save('myFoods'); hide('shFood'); renderSearch(); toast('Custom food deleted'); };
+
+// ---------------------------------------------------------------- smart swaps
+function swapCatFor(name) { for (const [re, c] of KEYWORDS) if (re.test(name)) return c; return null; }
+function swapOptions(cat, exclude) {
+  const a = avoidSet(), need = needTags();
+  return (SWAPS[cat] || []).map((s, i) => ({...s, i})).filter(s => !s.has.some(h => a.has(h)) && BANK[s.f] && BANK[s.f][0] !== exclude)
+    .map(s => ({...s, rank: s.good.reduce((r, g) => r + (need.includes(g) ? 10 - need.indexOf(g) * .5 : 0), 0)}))
+    .sort((x, y) => y.rank - x.rank);
+}
+function renderFoodSwaps(food) {
+  const cat = swapCatFor(food.name), box = $('fdSwaps');
+  if (!cat) { box.innerHTML = ''; return; }
+  const opts = swapOptions(cat, food.name).slice(0, 3);
+  if (!opts.length) { box.innerHTML = ''; return; }
+  const [dui, damt] = defaultUnit(food), n0 = calc(food, damt, dui), g0 = n0.g;
+  box.innerHTML = `<div class="swaps card"><h3>Smart swaps</h3>${opts.map(s => {
+    const sf = bankFood(s.f); let cmp = '';
+    if (g0) { const sn = calc(sf, g0 * s.r, gIdx(sf)); const dk = sn.kcal - n0.kcal, dp = sn.p - n0.p; cmp = `<span class="d"><span class="${dk <= 0 ? 'dn' : 'up2'}">${dk > 0 ? '+' : ''}${r0(dk)} kcal</span><br><small>${dp >= 0 ? '+' : ''}${r1(dp)} g protein</small></span>`; }
+    return `<button class="swap" data-sw="${s.f}"><div class="n"><b>${esc(s.label)}</b><small>${esc(s.tip)}${s.good.length ? ' · ' + esc(s.good.filter(t => !['heart','fiber','whole-food'].includes(t)).join(', ')) : ''}</small></div>${cmp}</button>`;
+  }).join('')}${g0 ? '<p class="note">Compared with ' + damt + ' ' + esc(food.units[dui][0]) + ' of what you picked.</p>' : ''}</div>`;
+}
+$('fdSwaps').onclick = e => { const b = e.target.closest('[data-sw]'); if (b) { hide('shFood'); setTimeout(() => openFood(bankFood(+b.dataset.sw)), 50); } };
+
+// ---------------------------------------------------------------- custom foods
+let cfOpts = {};
+function openCustom(o = {}) {
+  cfOpts = o;
+  ['cfName','cfServ','cfG','cfK','cfP','cfC','cfF','cfFib','cfSf','cfNa','cfK2','cfCa','cfFe','cfVd','cfCode'].forEach(i => $(i).value = '');
+  $('cfName').value = o.name || ''; $('cfCode').value = o.code || ''; $('cfServ').value = '1 serving';
+  $('cfNote').textContent = o.code ? `Barcode ${o.code} isn’t in Open Food Facts or USDA yet. Add it once from the Nutrition Facts label and Bite will remember it.` : 'Copy the numbers from the Nutrition Facts label for one serving.';
+  $('cfStatus').textContent = '';
+  show('shCustom');
+}
+$('cfSave').onclick = () => {
+  const name = $('cfName').value.trim(), k = +$('cfK').value, g = +$('cfG').value, serv = $('cfServ').value.trim() || 'serving';
+  if (!name || !($('cfK').value !== '' && k >= 0)) { $('cfStatus').textContent = 'Add a name and calories.'; $('cfStatus').className = 'status err'; return; }
+  const per = {kcal: k, p: +$('cfP').value || 0, c: +$('cfC').value || 0, f: +$('cfF').value || 0};
+  [['fib','cfFib'],['sfat','cfSf'],['na','cfNa'],['k','cfK2'],['ca','cfCa'],['fe','cfFe'],['vd','cfVd']].forEach(([a, b]) => { if ($(b).value !== '') per[a] = +$(b).value; });
+  const scale = g > 0 ? 100 / g : 1;
+  const food = {id: 'c' + Date.now().toString(36), name, src: 'custom', code: $('cfCode').value.trim() || null,
+    per: g > 0 ? '100g' : 'item', v: NUT.map(n => per[n] == null ? null : per[n] * scale),
+    units: g > 0 ? [[serv.replace(/^1\s+/, ''), g], ['g', 1], ['oz', 28.35]] : [[serv.replace(/^1\s+/, ''), null]]};
+  S.myFoods.push(food); save('myFoods'); hide('shCustom');
+  openFood(food, srMeal);
+};
+
+// ---------------------------------------------------------------- barcode lookups
+const OFFN = [['kcal','energy-kcal',1],['p','proteins',1],['c','carbohydrates',1],['f','fat',1],['fib','fiber',1],['sfat','saturated-fat',1],['na','sodium',1000],['k','potassium',1000],['ca','calcium',1000],['fe','iron',1000],['mg','magnesium',1000],['vd','vitamin-d',1e6],['vc','vitamin-c',1000],['b12','vitamin-b12',1e6],['fol','folates',1e6]];
+function offFood(p, code) {
+  const nm = p.nutriments || {};
+  let v = OFFN.map(([, k, m]) => nm[k + '_100g'] != null && nm[k + '_100g'] !== '' ? +nm[k + '_100g'] * m : null);
+  if (v[0] == null && nm['energy_100g'] != null) v[0] = +nm['energy_100g'] / 4.184;
+  if (v[0] == null) return null;
+  const name = [p.brands?.split(',')[0], p.product_name].filter(Boolean).join(' ').trim() || 'Product ' + code;
+  const sq = +p.serving_quantity;
+  const units = (sq > 0 ? [[(p.serving_size || 'serving').replace(/\s*\(.*\)/, '').replace(/^1\s+/, '') || 'serving', sq]] : []).concat([['g', 1], ['oz', 28.35]]);
+  return {id: 'c' + (code || Date.now().toString(36)), name, src: 'off', code, per: '100g', v: v.map(x => x == null ? null : Math.round(x * 100) / 100), units};
+}
+const USDAN = {1008:'kcal',1003:'p',1005:'c',1004:'f',1079:'fib',1258:'sfat',1093:'na',1092:'k',1087:'ca',1089:'fe',1090:'mg',1114:'vd',1162:'vc',1178:'b12',1190:'fol'};
+async function usdaLookup(code) {
+  const k = S.usdaKey || 'DEMO_KEY';
+  const d = await (await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(k)}&dataType=Branded&pageSize=5&query=${encodeURIComponent(code)}`)).json();
+  const strip = s => String(s || '').replace(/^0+/, '');
+  const hit = (d.foods || []).find(f => strip(f.gtinUpc) === strip(code));
+  if (!hit) return null;
+  const vals = {}; (hit.foodNutrients || []).forEach(n => { const kk = USDAN[n.nutrientId]; if (kk && vals[kk] == null) vals[kk] = n.value; });
+  if (vals.kcal == null) return null;
+  const sg = hit.servingSizeUnit && /^g|grm|ml/i.test(hit.servingSizeUnit) ? +hit.servingSize : 0;
+  const name = [hit.brandName || hit.brandOwner, hit.description].filter(Boolean).join(' ').replace(/\b([A-Z]{2,})\b/g, w => w[0] + w.slice(1).toLowerCase());
+  return {id: 'c' + code, name, src: 'usda', code, per: '100g', v: NUT.map(n => vals[n] ?? null),
+    units: (sg > 0 ? [[(hit.householdServingFullText || 'serving').toLowerCase().replace(/^1\s+/, ''), sg]] : []).concat([['g', 1], ['oz', 28.35]])};
+}
+async function lookupCode(code) {
+  const mine = S.myFoods.find(f => f.code === code || f.code === code.replace(/^0/, '') || '0' + f.code === code);
+  if (mine) return mine;
+  const tries = [code]; if (code.length === 12) tries.push('0' + code); if (code.length === 13 && code[0] === '0') tries.push(code.slice(1));
+  for (const c of tries) {
+    try {
+      const d = await (await fetch(`https://world.openfoodfacts.org/api/v2/product/${c}.json?fields=product_name,brands,serving_size,serving_quantity,nutriments`)).json();
+      if (d.status === 1 && d.product) { const f = offFood(d.product, code); if (f) return f; }
+    } catch { if (!navigator.onLine) throw new Error('offline'); }
+  }
+  try { return await usdaLookup(code); } catch { return null; }
+}
+
+// ---------------------------------------------------------------- live scanner
+let reader = null, scanning = false, actx = null;
+function beep() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1100; g.gain.value = .15; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + .12); } catch {} }
+async function openScanner() {
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {}
+  $('scanner').hidden = false; $('scanTxt').textContent = 'Starting camera…';
+  if (!window.ZXing) { $('scanTxt').textContent = 'Scanner is still loading. Try again in a second.'; return; }
+  if (!navigator.mediaDevices?.getUserMedia) { $('scanTxt').textContent = 'This browser can’t use the camera. Open Bite in Safari.'; return; }
+  const Z = window.ZXing, hints = new Map();
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128]);
+  hints.set(Z.DecodeHintType.TRY_HARDER, true);
+  reader = new Z.BrowserMultiFormatReader(hints, 150);
+  scanning = true;
+  try {
+    await reader.decodeFromConstraints({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}}, $('video'), (res) => {
+      if (res && scanning) { scanning = false; onCode(res.getText()); }
+    });
+    $('scanTxt').textContent = 'Point at a barcode';
+  } catch (e) {
+    scanning = false;
+    $('scanTxt').textContent = /Permission|NotAllowed/i.test(e.name + e.message) ? 'Camera access is off. Turn it on in Settings › Safari › Camera, then try again.' : 'Couldn’t start the camera.';
+  }
+}
+function closeScanner() { scanning = false; try { reader?.reset(); } catch {} reader = null; $('scanner').hidden = true; }
+async function onCode(code) {
+  beep(); if (navigator.vibrate) navigator.vibrate(60);
+  $('scanTxt').textContent = `Found ${code}. Looking it up…`;
+  try { reader?.reset(); } catch {}
+  let food = null, offline = false;
+  try { food = await lookupCode(code); } catch { offline = true; }
+  closeScanner();
+  if (food) openFood(food);
+  else if (offline) { toast('You’re offline, so the barcode can’t be looked up.'); }
+  else openCustom({code});
+}
+$('scanClose').onclick = closeScanner;
+$('scanType').onclick = () => {
+  closeScanner(); show('shPick'); $('pkTitle').textContent = 'Enter a barcode'; $('pkQ').value = ''; $('pkQ').inputMode = 'numeric'; pkMode = 'code';
+  $('pkList').innerHTML = '<button class="btn" id="pkGo">Look it up</button>';
+  setTimeout(() => $('pkQ').focus(), 300);
+};
+
+// ---------------------------------------------------------------- speech
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, live = false, heard = '', silence = null, spItems = [];
+function openSpeak(meal) {
+  spItems = []; heard = ''; $('spResults').innerHTML = ''; $('spLog').hidden = true; $('spMeal').hidden = true; $('spMealL').hidden = true;
+  $('spMeal').value = meal || guessMeal(); $('spText').value = ''; $('spTypeBox').open = false;
+  show('shSpeak');
+  if (SR) startRec(); else { $('said').textContent = 'Voice input isn’t available in this browser.'; $('micBig').classList.add('off'); $('spTypeBox').open = true; }
+}
+function startRec() {
+  try {
+    rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+    let finalTxt = '';
+    rec.onresult = e => {
+      let interim = ''; finalTxt = '';
+      for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) finalTxt += r[0].transcript + ' '; else interim += r[0].transcript; }
+      heard = (finalTxt + interim).trim(); $('said').textContent = heard || 'Listening…';
+      clearTimeout(silence); silence = setTimeout(() => stopRec(true), 2200);
+    };
+    rec.onerror = e => {
+      live = false; $('micBig').classList.remove('live');
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { $('said').textContent = 'Microphone or Siri dictation is off. Turn on Settings › Safari › Microphone (and Siri & Dictation), or type below.'; $('spTypeBox').open = true; }
+      else if (e.error === 'no-speech') $('said').textContent = 'Didn’t catch that. Tap the mic and try again.';
+    };
+    rec.onend = () => { live = false; $('micBig').classList.remove('live'); clearTimeout(silence); if (heard) { $('said').textContent = '“' + heard + '”'; parseAndShow(heard); } };
+    rec.start(); live = true; $('micBig').classList.add('live'); $('micBig').classList.remove('off'); $('said').textContent = 'Listening…';
+  } catch { $('said').textContent = 'Couldn’t start the microphone.'; }
+}
+function stopRec() { clearTimeout(silence); if (rec && live) { try { rec.stop(); } catch {} } }
+$('micBig').onclick = () => { if (!SR) return; if (live) stopRec(); else { heard = ''; $('spResults').innerHTML = ''; startRec(); } };
+$('spParse').onclick = () => { const t = $('spText').value.trim(); if (t) parseAndShow(t); };
+
+// --- local parser: "two scrambled eggs and a cup of oatmeal" -> foods with amounts
+const NUMW = {a:1,an:1,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,half:.5,quarter:.25,couple:2,few:3,dozen:12,single:1,double:2};
+const UNITS = [
+  [/^(g|gram|grams)$/, 'g', 1], [/^(kg|kilo|kilos|kilograms?)$/, 'g', 1000], [/^(oz|ounce|ounces)$/, 'g', 28.35], [/^(lb|lbs|pound|pounds)$/, 'g', 453.6],
+  [/^(ml|milliliters?)$/, 'g', 1], [/^(cups?)$/, 'cup'], [/^(tbsp|tablespoons?|tbs)$/, 'tbsp'], [/^(tsp|teaspoons?)$/, 'tsp'],
+  [/^(slices?)$/, 'slice'], [/^(pieces?|pcs?)$/, 'piece'], [/^(bowls?)$/, 'cup', 0, 1.5], [/^(cans?)$/, 'can'], [/^(scoops?)$/, 'scoop'],
+  [/^(servings?|portions?)$/, 'serving'], [/^(bars?)$/, 'bar'], [/^(handfuls?)$/, 'g', 30], [/^(glass|glasses)$/, 'cup', 0, 1], [/^(mugs?)$/, 'cup', 0, 1.25],
+  [/^(fillets?)$/, 'fillet'], [/^(patty|patties)$/, 'patty'], [/^(strips?)$/, 'slice'], [/^(sticks?)$/, 'stick'], [/^(breasts?)$/, 'breast'], [/^(packets?|packs?)$/, 'packet']];
+const SIZES = /^(small|medium|large|extra|jumbo|regular|big)$/;
+const FALLBACK_G = {cup: 200, tbsp: 15, tsp: 5, slice: 30, piece: 40, can: 340, scoop: 30, serving: 100, bar: 45, fillet: 140, patty: 110, stick: 10, breast: 170, packet: 30};
+const PROTECT = ['mac and cheese','macaroni and cheese','peanut butter and jelly','salt and pepper','sweet and sour','rice and beans','fish and chips','half and half','bacon egg and cheese','bacon, egg and cheese','ham and cheese','chips and salsa','biscuits and gravy','pork and beans','spaghetti and meatballs','chicken and rice','franks and beans','cookies and cream','beans and rice'];
+function splitFoods(t) {
+  let s = ' ' + t.toLowerCase().replace(/[“”"]/g, '') + ' ';
+  let meal = null;
+  const mm = s.match(/\bfor (breakfast|lunch|dinner|a snack|snack)\b/); if (mm) meal = mm[1].includes('snack') ? 'Snacks' : mm[1][0].toUpperCase() + mm[1].slice(1);
+  s = s.replace(/\b(for (breakfast|lunch|dinner|a snack|snack)|this morning|tonight|today|earlier|i (just )?(had|ate)|i've had|we had|then|also|like|about|around|approximately|roughly|maybe|um+|uh+)\b/g, ' ');
+  PROTECT.forEach(p => { s = s.replace(new RegExp('\\b' + p.replace(/,/g, ',?') + '\\b', 'g'), p.replace(/,/g, '').replace(/ and /g, ' & ')); });
+  return {meal, parts: s.split(/,|;|\.|\band\b|\bplus\b|\bwith\b|\balong with\b|\btopped with\b|\n/).map(x => x.replace(/&/g, 'and').trim()).filter(x => x && !/^(and|with|a|an|some)$/.test(x))};
+}
+function parsePart(txt) {
+  const w = txt.split(/\s+/).filter(Boolean); let amt = null, unit = null, uMult = 1, gramsPer = 0, size = null;
+  let i = 0;
+  const num = s => { if (/^\d+(\.\d+)?$/.test(s)) return +s; if (/^\d+\/\d+$/.test(s)) { const [a, b] = s.split('/'); return a / b; } if (/^\d+(\.\d+)?(g|oz|lb|ml)$/.test(s)) return null; return NUMW[s] ?? null; };
+  // leading amount like "2", "1 1/2", "a half", "two"
+  for (; i < w.length && i < 3; i++) {
+    const n = num(w[i]);
+    if (n == null) { if (w[i] === 'of' && amt != null) continue; break; }
+    amt = amt == null ? n : (n < 1 ? amt + n : amt * n);
+  }
+  if (w[i] === 'and' && w[i + 1] && /^(a|one)$/.test(w[i + 1]) && w[i + 2] === 'half') { amt = (amt || 1) + .5; i += 3; }
+  const glued = w[i] && w[i].match(/^(\d+(?:\.\d+)?)(g|oz|lb|ml)$/); if (glued) { amt = +glued[1]; w[i] = glued[2]; }
+  if (w[i] && SIZES.test(w[i])) { size = w[i]; i++; }
+  if (w[i]) for (const [re, u, g, mult] of UNITS) if (re.test(w[i])) { unit = u; gramsPer = g || 0; uMult = mult || 1; i++; break; }
+  if (w[i] === 'of') i++;
+  if (!size && w[i] && SIZES.test(w[i])) { size = w[i]; i++; }
+  const rest = w.slice(i).join(' ').trim();
+  return {amt: amt ?? 1, unit, gramsPer, uMult, size, words: rest || txt};
+}
+// pick the portion closest to one normal serving (about 200 kcal), preferring
+// units named after the food ("1 banana") and everyday sizes
+function defaultUnit(food) {
+  if (food.per === 'item') return [0, 1];
+  const U = food.units, kc = food.v[0] || 0, names = tokz(food.name.split(',')[0]).map(sing);
+  const target = kc > 650 ? 60 : 200; // butter, oil, mayo: a pat or spoon, not a cup
+  let best = -1, bs = Infinity;
+  U.forEach((u, i) => {
+    if (!u[1] || u[0] === 'g') return;
+    const k = kc * u[1] / 100, ut = tokz(u[0].split('(')[0]).map(sing).filter(w => !/^\d/.test(w));
+    let sc = Math.abs(Math.log(Math.max(k, 5) / target));
+    if (ut.length && ut.every(w => names.includes(w) || /^(each|whole|any|size|nfs)$/.test(w))) sc -= 1; // "1 banana", "1 McDonald's Big Mac"
+    if (/^(medium|regular|small\/regular|serving|can|container|piece|sandwich|item|each)\b/i.test(u[0])) sc -= .3;
+    if (/\b(large|extra|family|whole|loaf|package|box|bag|pie)\b|pizza \(/i.test(u[0])) sc += .5;
+    if (kc < 15 && /^cup/i.test(u[0])) sc = -.5; // vegetables, drinks: a cup is normal
+    if (sc < bs) { bs = sc; best = i; }
+  });
+  return best >= 0 ? [best, 1] : [U.findIndex(u => u[0] === 'g'), 100];
+}
+function chooseUnit(food, p) {
+  // returns [unitIndex, amount]
+  const U = food.units;
+  if (food.per === 'item') return [0, p.amt];
+  const gi = U.findIndex(u => u[0] === 'g');
+  if (p.unit === 'g') return [gi, p.amt * p.gramsPer];
+  const has = re => U.findIndex(u => re.test(u[0]));
+  if (p.unit) {
+    let ix = has(new RegExp('^' + p.unit + '\\b', 'i')); if (ix < 0) ix = has(new RegExp('\\b' + p.unit, 'i'));
+    if (ix < 0 && p.unit === 'slice') ix = has(/^piece\b/i);
+    if (ix >= 0) return [ix, p.amt * p.uMult];
+    return [gi, p.amt * p.uMult * (FALLBACK_G[p.unit] || 100)];
+  }
+  if (p.size) { const ix = has(new RegExp('\\b' + (p.size === 'big' ? 'large' : p.size === 'regular' ? 'medium' : p.size), 'i')); if (ix >= 0) return [ix, p.amt]; }
+  // "2 eggs", "a banana": a unit named after the food itself
+  const said = qTokens(p.words).map(sing);
+  const own = U.findIndex(u => u[1] && said.includes(sing(tokz(u[0])[0] || '')));
+  if (own >= 0) return [own, p.amt];
+  const [ix, a] = defaultUnit(food);
+  return U[ix][0] === 'g' ? [ix, p.amt * a] : [ix, p.amt];
+}
+function parseAndShow(text) {
+  const {meal, parts} = splitFoods(text);
+  if (meal) $('spMeal').value = meal;
+  spItems = parts.map(part => {
+    const p = parsePart(part);
+    let hits = search(p.words, 'all', 6);
+    if (p.size) { const h2 = search(p.size + ' ' + p.words, 'all', 6); if (h2.length && (!hits.length || h2[0].sc > hits[0].sc)) { hits = h2; p.words = p.size + ' ' + p.words; p.size = null; } }
+    // nothing matched: drop the word that blocks a match (e.g. "toast with butter" -> "toast")
+    for (let tries = 0; !hits.length && tries < 2; tries++) {
+      const w = qTokens(p.words); if (w.length < 2) break;
+      let bestH = [], bestW = p.words;
+      w.forEach((_, j) => { const ww = w.filter((__, k) => k !== j).join(' '), h = search(ww, 'all', 6); if (h.length && (!bestH.length || h[0].sc > bestH[0].sc)) { bestH = h; bestW = ww; } });
+      hits = bestH; p.words = bestW;
+    }
+    const food = hits.length ? getFood(hits[0].id) : null;
+    const it = {heard: part, p, food, alts: hits.slice(1).map(h => h.id)};
+    if (food) [it.ui, it.amt] = chooseUnit(food, p);
+    return it;
+  });
+  renderSpeak();
+}
+function renderSpeak() {
+  $('spResults').innerHTML = spItems.length ? '<h3>Here’s what I found</h3>' + spItems.map((it, i) => {
+    if (!it.food) return `<div class="spr miss" data-i="${i}"><div class="top2"><div><div class="heard">“${esc(it.heard)}”</div><div class="fname">No match found</div></div><button class="chg" data-chg="${i}">Search</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div></div>`;
+    const n = calc(it.food, it.amt, it.ui);
+    return `<div class="spr" data-i="${i}"><div class="top2"><div><div class="heard">“${esc(it.heard)}”</div><div class="fname">${esc(it.food.name)}</div></div><button class="chg" data-chg="${i}">Change</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div>
+      <div class="ctl"><input type="number" inputmode="decimal" step="any" value="${r1(it.amt)}" data-amt="${i}" aria-label="Amount"><select data-u="${i}" aria-label="Unit">${it.food.units.map((u, j) => `<option value="${j}"${j === it.ui ? ' selected' : ''}>${esc(u[0])}${u[1] && u[0] !== 'g' && u[0] !== 'oz' ? ` (${r0(u[1])} g)` : ''}</option>`).join('')}</select><span class="kc" id="spk${i}">${r0(n.kcal)} kcal</span></div></div>`;
+  }).join('') : '';
+  const ok = spItems.some(x => x.food);
+  $('spLog').hidden = !ok; $('spMeal').hidden = !ok; $('spMealL').hidden = !ok;
+  if (ok) { const t = spItems.filter(x => x.food).reduce((a, x) => a + calc(x.food, x.amt, x.ui).kcal, 0); $('spLog').textContent = `Log these (${r0(t)} kcal)`; }
+}
+$('spResults').addEventListener('input', e => {
+  const i = e.target.dataset.amt ?? e.target.dataset.u; if (i == null) return;
+  const it = spItems[+i]; if (e.target.dataset.amt != null) it.amt = +e.target.value || 0; else it.ui = +e.target.value;
+  $('spk' + i).textContent = r0(calc(it.food, it.amt, it.ui).kcal) + ' kcal';
+  const t = spItems.filter(x => x.food).reduce((a, x) => a + calc(x.food, x.amt, x.ui).kcal, 0); $('spLog').textContent = `Log these (${r0(t)} kcal)`;
+});
+$('spResults').addEventListener('change', e => { if (e.target.dataset.u != null) { const it = spItems[+e.target.dataset.u]; it.ui = +e.target.value; renderSpeak(); } });
+$('spResults').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.rm != null) { spItems.splice(+b.dataset.rm, 1); renderSpeak(); }
+  if (b.dataset.chg != null) openPick(+b.dataset.chg);
+});
+$('spLog').onclick = () => {
+  const meal = $('spMeal').value, list = spItems.filter(x => x.food && x.amt > 0).map(x => makeEntry(x.food, x.amt, x.ui, meal));
+  if (!list.length) return;
+  addEntries(list, `Added ${list.length} item${list.length > 1 ? 's' : ''} to ${meal}`); hideAll();
+};
+
+// pick a different match
+let pkIdx = -1, pkMode = 'speak';
+function openPick(i) {
+  pkIdx = i; pkMode = 'speak'; const it = spItems[i];
+  $('pkTitle').textContent = 'Choose the right food'; $('pkQ').inputMode = 'search'; $('pkQ').value = it.p.words; renderPick(); show('shPick');
+}
+function renderPick() {
+  if (pkMode === 'code') return;
+  const ids = search($('pkQ').value, 'all', 30).map(x => x.id);
+  $('pkList').innerHTML = ids.map(id => foodRow(getFood(id))).join('') || '<p class="hint">No matches.</p>';
+}
+$('pkQ').oninput = () => { clearTimeout(srT); srT = setTimeout(renderPick, 120); };
+$('pkList').onclick = async e => {
+  if (e.target.id === 'pkGo') {
+    const code = $('pkQ').value.replace(/\D/g, ''); if (code.length < 8) return toast('Enter the full barcode number');
+    $('pkList').innerHTML = '<p class="hint">Looking it up…</p>';
+    let food = null; try { food = await lookupCode(code); } catch { return toast('You’re offline.'); }
+    hide('shPick'); if (food) openFood(food); else openCustom({code}); return;
+  }
+  const b = e.target.closest('[data-fid]'); if (!b) return;
+  const it = spItems[pkIdx], food = getFood(b.dataset.fid); it.food = food; [it.ui, it.amt] = chooseUnit(food, it.p);
+  hide('shPick'); renderSpeak();
+};
+
+// ---------------------------------------------------------------- edit entry
+let editing = null;
+function openEdit(id) {
+  const e = S.entries.find(x => x.id === id); if (!e) return;
+  const food = entryFood(e); editing = {e, food};
+  $('edTitle').textContent = e.name; $('edMeal').value = e.meal;
+  if (food && e.amt != null) {
+    $('edUnit').innerHTML = food.units.map((u, i) => `<option value="${i}">${esc(u[0])}${u[1] && u[0] !== 'g' && u[0] !== 'oz' ? ` (${r0(u[1])} g)` : ''}</option>`).join('');
+    $('edUnit').value = String(e.ui || 0); $('edAmt').value = r1(e.amt); $('edUnit').disabled = false;
+  } else { $('edUnit').innerHTML = '<option>kcal</option>'; $('edUnit').disabled = true; $('edAmt').value = e.kcal; }
+  updEdit(); show('shEdit');
+}
+function updEdit() {
+  const {e, food} = editing, amt = +$('edAmt').value || 0;
+  if (food && e.amt != null) { const n = calc(food, amt, +$('edUnit').value); $('edOut').textContent = `${r0(n.kcal)} kcal · P ${r1(n.p)} · C ${r1(n.c)} · F ${r1(n.f)} g`; }
+  else { const r = e.kcal ? amt / e.kcal : 0; $('edOut').textContent = `P ${r1(e.p * r)} · C ${r1(e.c * r)} · F ${r1(e.f * r)} g`; }
+}
+$('edAmt').oninput = updEdit; $('edUnit').onchange = updEdit;
+$('edSave').onclick = () => {
+  const {e, food} = editing, amt = +$('edAmt').value; if (!(amt >= 0)) return;
+  let ne;
+  if (food && e.amt != null) { ne = makeEntry(food, amt, +$('edUnit').value, $('edMeal').value); ne.id = e.id; ne.day = e.day; ne.at = e.at; if (e.recipe) { ne.recipe = e.recipe; ne.name = e.name; } }
+  else { const r = e.kcal ? amt / e.kcal : 0; ne = {...e, kcal: r0(amt), p: r1(e.p * r), c: r1(e.c * r), f: r1(e.f * r), meal: $('edMeal').value, m: Object.fromEntries(Object.entries(e.m || {}).map(([k, v]) => [k, v == null ? null : r1(v * r)]))}; }
+  S.entries = S.entries.map(x => x.id === e.id ? ne : x); save('entries'); renderToday(); hide('shEdit'); toast('Updated');
+};
+
+// ---------------------------------------------------------------- recipes
+let rMeal = 'all', rTag = null, rc = null, rcPort = 1;
+const MEALART = {
+  breakfast: ['#ffd23f', '<svg viewBox="0 0 64 64"><ellipse cx="32" cy="36" rx="24" ry="20" fill="#fff"/><circle cx="34" cy="34" r="9" fill="#ff9f1c"/><circle cx="31" cy="31" r="3" fill="#ffd9a0"/></svg>'],
+  lunch: ['#7bd389', '<svg viewBox="0 0 64 64"><path d="M8 30h48a24 22 0 0 1-48 0z" fill="#fff"/><circle cx="22" cy="27" r="6" fill="#2e8b57"/><circle cx="33" cy="25" r="6" fill="#ff5a36"/><circle cx="43" cy="27" r="6" fill="#f6c445"/><rect x="18" y="50" width="28" height="4" rx="2" fill="#fff"/></svg>'],
+  dinner: ['#ff8c69', '<svg viewBox="0 0 64 64"><circle cx="32" cy="34" r="22" fill="#fff"/><circle cx="32" cy="34" r="14" fill="#ffe1d6"/><path d="M26 30c4-6 12-6 14 0-2 6-10 8-14 0z" fill="#c2410c"/><circle cx="36" cy="40" r="3" fill="#2e8b57"/><circle cx="28" cy="40" r="3" fill="#2e8b57"/></svg>'],
+  snack: ['#8ec5ff', '<svg viewBox="0 0 64 64"><path d="M32 18c-12-6-24 2-22 18s12 22 22 18c10 4 20-2 22-18S44 12 32 18z" fill="#ff5a5f"/><path d="M32 18c0-6 4-10 8-11" stroke="#5b3a29" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M36 12c6-4 12-2 12-2s-4 6-12 4z" fill="#2e8b57"/><ellipse cx="22" cy="30" rx="4" ry="7" fill="#fff" opacity=".35"/></svg>']};
+const art = r => `<div class="rart" style="background:${MEALART[r.meal][0]}">${MEALART[r.meal][1]}</div>`;
+const TAGLBL = {'high-protein':'High protein','low-carb':'Low carb','under-400':'Under 400 kcal','low-sodium':'Low sodium','high-fiber':'High fiber','heart-healthy':'Heart healthy','vegan':'Vegan','vegetarian':'Vegetarian','gluten-free':'Gluten free','dairy-free':'Dairy free'};
+function recipeNutr(r) {
+  const sw = S.rswaps[r.id] || {}, tot = Object.fromEntries(NUT.map(k => [k, 0]));
+  r.ing.forEach((ing, i) => {
+    let fi = ing.f, g = ing.g;
+    if (sw[i] != null && SWAPS[ing.cat]?.[sw[i]]) { const s = SWAPS[ing.cat][sw[i]]; fi = s.f; g = ing.g * s.r; }
+    const row = BANK[fi]; NUT.forEach((k, j) => tot[k] += (row[3 + j] || 0) * g / 100);
+  });
+  return Object.fromEntries(NUT.map(k => [k, tot[k] / r.servings]));
+}
+function conflicts(r) {
+  const a = avoidSet(), sw = S.rswaps[r.id] || {};
+  return r.ing.map((ing, i) => {
+    if (sw[i] != null) { const s = SWAPS[ing.cat]?.[sw[i]]; return s && s.has.some(h => a.has(h)) ? i : -1; }
+    return ing.has.some(h => a.has(h) || (h === 'oats' && a.has('gluten'))) ? i : -1;
+  }).filter(i => i >= 0);
+}
+function fixable(r) { return conflicts(r).every(i => swapOptions(r.ing[i].cat).length); }
+function goalScore(r) {
+  const n = recipeNutr(r), g = S.goals, c = conds(), d = S.profile?.diet, goal = S.profile?.goal || 'keep';
+  const share = {breakfast: .25, lunch: .3, dinner: .35, snack: .1}[r.meal], budget = g.kcal * share;
+  const pd = n.p * 4 / Math.max(n.kcal, 1); let s = pd * 10, why = [];
+  if (pd >= .3) why.push('high protein');
+  s -= Math.abs(n.kcal - budget) / budget * 3;
+  if (goal === 'lose' && n.kcal <= budget) { s += 1.5; why.push('fits your calorie budget'); }
+  if (goal === 'gain' && n.kcal >= budget * .9) s += 1;
+  if (c.includes('t2d') || c.includes('pcos') || d === 'keto' || d === 'lowcarb') { const net = n.c - n.fib; s -= Math.max(0, net - (d === 'keto' ? 10 : 35)) / 8; if (net <= 25) why.push('low carb'); }
+  const na = micro().na.v; if (c.includes('htn') || c.includes('ckd') || c.includes('dial')) { s -= Math.max(0, n.na - na / 3) / 150; if (n.na <= na / 4) why.push('low sodium'); }
+  if (c.includes('chol')) { if (r.tags.includes('heart-healthy')) { s += 2; why.push('heart healthy'); } else s -= n.sfat / 3; }
+  if (prio().includes('fib') && n.fib >= 8) { s += 1; why.push('high fiber'); }
+  const cf = conflicts(r).length; s -= cf * 4;
+  return {s, why, n, cf};
+}
+function renderRecipes() {
+  const a = avoidSet();
+  $('rSub').textContent = S.profile ? `Matched to your goals${a.size ? ' and foods you avoid' : ''}` : 'Take the survey on Today for picks matched to you';
+  const scored = RECIPES.map(r => ({r, ...goalScore(r)}));
+  const picks = scored.filter(x => fixable(x.r)).sort((x, y) => y.s - x.s);
+  const meal = guessMeal().toLowerCase().replace('snacks', 'snack');
+  const top = [...picks.filter(x => x.r.meal === meal).slice(0, 3), ...picks.filter(x => x.r.meal !== meal)].slice(0, 6);
+  $('rPickWhy').textContent = S.profile ? (S.profile.goal === 'lose' ? 'For fat loss' : S.profile.goal === 'gain' ? 'For muscle gain' : 'For maintenance') : '';
+  $('rPicks').innerHTML = top.map(x => rCard(x, true)).join('');
+  $('rMeal').innerHTML = [['all','All'],['fav','♥ Favorites'],['breakfast','Breakfast'],['lunch','Lunch'],['dinner','Dinner'],['snack','Snacks']].map(([k, l]) => `<button data-m="${k}" class="${rMeal === k ? 'on' : ''}">${l}</button>`).join('');
+  $('rTags').innerHTML = ['high-protein','low-carb','under-400','high-fiber','low-sodium','heart-healthy','vegan','vegetarian','gluten-free','dairy-free'].map(t => `<button data-t="${t}" class="${rTag === t ? 'on' : ''}">${TAGLBL[t]}</button>`).join('');
+  const q = $('rSearch').value.trim().toLowerCase();
+  let list = scored.filter(x => (rMeal === 'all' || (rMeal === 'fav' ? S.favs.includes(x.r.id) : x.r.meal === rMeal))
+    && (!rTag || x.r.tags.includes(rTag) || x.r.diets.includes(rTag))
+    && (!q || x.r.name.toLowerCase().includes(q) || x.r.ing.some(i => i.t.toLowerCase().includes(q))));
+  list.sort((x, y) => y.s - x.s);
+  $('rPickSec').hidden = !!(q || rTag || rMeal !== 'all');
+  $('rList').innerHTML = list.length ? list.map(x => rCard(x, false)).join('') : `<p class="hint">${rMeal === 'fav' ? 'Tap ♡ on a recipe to save it here.' : 'No recipes match.'}</p>`;
+}
+function rCard(x, big) {
+  const {r, n, cf} = x, fav = S.favs.includes(r.id);
+  const mac = `<div class="rmac"><span>${r0(n.kcal)} kcal</span><span>P ${r0(n.p)}</span><span>C ${r0(n.c)}</span><span>F ${r0(n.f)}</span></div>`;
+  const sub = `${r.mins} min · ${r.servings} serving${r.servings > 1 ? 's' : ''}${cf ? ` · ${cf} swap${cf > 1 ? 's' : ''} needed` : ''}`;
+  if (big) return `<button class="rcard" data-r="${r.id}">${art(r)}<div class="rbody"><b>${esc(r.name)}</b>${mac}<small>${cf ? `${cf} swap${cf > 1 ? 's' : ''} to fit your diet` : x.why.length ? esc(x.why.slice(0, 2).join(' · ')) : sub}</small></div></button>`;
+  return `<div class="rrow"><button class="rrow" style="border:0;padding:0" data-r="${r.id}">${art(r)}<div class="rbody"><b>${esc(r.name)}</b>${mac}<small>${sub}</small></div></button><button class="heart" data-fav="${r.id}" aria-label="Favorite">${fav ? '♥' : '♡'}</button></div>`;
+}
+$('rMeal').onclick = e => { const b = e.target.closest('button'); if (b) { rMeal = b.dataset.m; renderRecipes(); } };
+$('rTags').onclick = e => { const b = e.target.closest('button'); if (b) { rTag = rTag === b.dataset.t ? null : b.dataset.t; renderRecipes(); } };
+$('rSearch').oninput = () => { clearTimeout(srT); srT = setTimeout(renderRecipes, 150); };
+document.addEventListener('click', e => {
+  const f = e.target.closest('[data-fav]'); if (f) { toggleFav(f.dataset.fav); return; }
+  const b = e.target.closest('[data-r]'); if (b && !e.target.closest('#shRecipe')) openRecipe(b.dataset.r);
+});
+function toggleFav(id) { S.favs = S.favs.includes(id) ? S.favs.filter(x => x !== id) : [...S.favs, id]; save('favs'); renderRecipes(); if (rc?.id === id) $('rcFav').textContent = S.favs.includes(id) ? '♥' : '♡'; }
+function openRecipe(id, meal) {
+  rc = RECIPES.find(r => r.id === id); if (!rc) return;
+  rcPort = 1; openSw = -1;
+  $('rcName').textContent = rc.name; $('rcFav').textContent = S.favs.includes(rc.id) ? '♥' : '♡';
+  $('rcMeta').textContent = `${rc.mins} minutes · makes ${rc.servings} serving${rc.servings > 1 ? 's' : ''}`;
+  $('rcTags').innerHTML = [...rc.tags, ...rc.diets.filter(d => ['vegan','vegetarian','gluten-free','dairy-free'].includes(d))].map(t => `<span>${TAGLBL[t] || t}</span>`).join('');
+  $('rcSteps').innerHTML = rc.steps.map(s => `<li>${esc(s)}</li>`).join('');
+  $('rcMeal').value = meal || {breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks'}[rc.meal];
+  renderRecipe(); show('shRecipe');
+}
+let openSw = -1;
+function renderRecipe() {
+  const n = recipeNutr(rc), p = rcPort, a = avoidSet(), sw = S.rswaps[rc.id] || {}, need = needTags(), cf = new Set(conflicts(rc));
+  $('rcPort').textContent = r1(p);
+  $('rcPortLbl').textContent = ` ${r1(p)} serving${p === 1 ? '' : 's'} of ${rc.servings}`;
+  $('rcMacros').innerHTML = `<div><b>${r0(n.kcal * p)}</b>kcal</div><div><b>${r0(n.p * p)}g</b>protein</div><div><b>${r0(n.c * p)}g</b>carbs</div><div><b>${r0(n.f * p)}g</b>fat</div>`;
+  const fit = fitTarget();
+  $('rcFit').textContent = fit > 50 ? `Fit to my ${$('rcMeal').value.toLowerCase()} budget (${r0(fit)} kcal)` : 'Fit to my remaining calories';
+  const warn = [];
+  if (cf.size) warn.push(`${cf.size} ingredient${cf.size > 1 ? 's' : ''} conflict${cf.size > 1 ? '' : 's'} with foods you avoid. Tap Swap to replace ${cf.size > 1 ? 'them' : 'it'}.`);
+  if (rc.ing.some(i => i.has.includes('oats')) && a.has('gluten')) warn.push('Use oats labeled certified gluten-free.');
+  if (n.na > micro().na.v / 3) warn.push(`This is ${r0(n.na)} mg sodium a serving, over a third of your daily limit.`);
+  $('rcWarn').innerHTML = warn.map(w => `<p class="note" style="color:var(--warn)">${esc(w)}</p>`).join('');
+  $('rcIngH').textContent = `Ingredients (for all ${rc.servings} serving${rc.servings > 1 ? 's' : ''})`;
+  $('rcIngs').innerHTML = rc.ing.map((ing, i) => {
+    const opts = swapOptions(ing.cat), s = sw[i] != null ? SWAPS[ing.cat]?.[sw[i]] : null, bad = cf.has(i);
+    const goalSwap = !bad && !s && opts.some(o => o.good.some(g => need.slice(0, 4).includes(g)));
+    const btn = opts.length ? `<button class="swapbtn" data-swi="${i}">${s ? 'Undo' : bad ? 'Swap' : goalSwap ? 'Smart swap' : 'Swap'}</button>` : '';
+    const body = s ? `<span>${esc(s.label)}</span><small>${r0(ing.g * s.r)} g · swapped for ${esc(ing.t)}</small>` : `<span>${esc(ing.t)}</span><small>${r0(ing.g)} g${bad ? ' · contains ' + esc(ing.has.filter(h => a.has(h) || h === 'oats').join(', ')) : ''}</small>`;
+    const list = openSw === i && !s ? `<div class="swaplist">${opts.map(o => { const sf = bankFood(o.f), sn = calc(sf, ing.g * o.r / rc.servings, gIdx(sf)), on = calc(bankFood(ing.f), ing.g / rc.servings, gIdx(bankFood(ing.f))); const dk = sn.kcal - on.kcal; return `<button data-pick="${i}:${o.i}"><b>${esc(o.label)}</b><small>${esc(o.tip)} · ${dk > 0 ? '+' : ''}${r0(dk)} kcal a serving</small></button>`; }).join('')}</div>` : '';
+    return `<li class="${bad ? 'bad' : ''}"><div>${body}${list}</div>${btn}</li>`;
+  }).join('');
+}
+$('rcIngs').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.swi != null) { const i = +b.dataset.swi, sw = S.rswaps[rc.id] || {}; if (sw[i] != null) { delete sw[i]; S.rswaps[rc.id] = sw; save('rswaps'); openSw = -1; } else openSw = openSw === i ? -1 : i; renderRecipe(); renderRecipes(); }
+  if (b.dataset.pick) { const [i, o] = b.dataset.pick.split(':').map(Number); S.rswaps[rc.id] = {...(S.rswaps[rc.id] || {}), [i]: o}; save('rswaps'); openSw = -1; renderRecipe(); renderRecipes(); }
+};
+$('rcMinus').onclick = () => { rcPort = Math.max(.25, rcPort - .25); renderRecipe(); };
+$('rcPlus').onclick = () => { rcPort = Math.min(rc.servings * 2, rcPort + .25); renderRecipe(); };
+// this meal's share of the day, minus what's already logged for it, never more than what's left today
+function fitTarget() {
+  const meal = $('rcMeal').value, share = {Breakfast: .25, Lunch: .3, Dinner: .35, Snacks: .1}[meal] || .3, list = dayEntries();
+  const left = S.goals.kcal - totals(list).kcal, mealLeft = S.goals.kcal * share - totals(list.filter(e => e.meal === meal)).kcal;
+  return Math.min(left, Math.max(mealLeft, 0));
+}
+$('rcFit').onclick = () => { const n = recipeNutr(rc), t = fitTarget(); if (t <= 50) return toast(`You’ve already used your ${$('rcMeal').value.toLowerCase()} calories.`); rcPort = clamp(Math.round(t / n.kcal * 4) / 4, .25, rc.servings); renderRecipe(); };
+$('rcMeal').onchange = () => renderRecipe();
+$('rcFav').onclick = () => toggleFav(rc.id);
+$('rcLog').onclick = () => {
+  const n = recipeNutr(rc), p = rcPort, m = {}; MK.forEach(k => m[k] = r1(n[k] * p));
+  const food = {id: 'c_r_' + rc.id, name: rc.name, src: 'custom', per: 'item', v: NUT.map(k => n[k]), units: [['serving', null]]};
+  const e = makeEntry(food, p, 0, $('rcMeal').value); e.recipe = rc.id; e.fid = null; e.snap = {v: food.v, per: 'item', units: food.units, name: rc.name};
+  addEntries([e], `Added ${rc.name} to ${$('rcMeal').value}`); hideAll();
+};
+
+// ---------------------------------------------------------------- settings
+$('avoidSet').innerHTML = AVOID.map(([k, l]) => `<label><input type="checkbox" data-av="${k}">${l}</label>`).join('');
+$('avoidSv').innerHTML = AVOID.map(([k, l]) => `<label><input type="checkbox" id="av_${k}" value="${k}">${l}</label>`).join('');
+function openSettings() {
+  const g = S.goals, mi = micro();
+  [['gK','kcal'],['gP','p'],['gC','c'],['gF','f'],['gW','water']].forEach(([i, k]) => $(i).value = g[k]);
+  $('gNa').value = mi.na.v; $('gFib').value = mi.fib.v; $('usdaKey').value = S.usdaKey;
+  document.querySelectorAll('[data-av]').forEach(c => c.checked = S.avoid.includes(c.dataset.av));
+  $('impText').hidden = true; $('impGo').hidden = true;
+  show('shSettings');
+}
+$('setBtn').onclick = openSettings;
+$('saveSet').onclick = () => {
+  S.goals = {...S.goals, kcal: +$('gK').value || 2000, p: +$('gP').value || 100, c: +$('gC').value || 200, f: +$('gF').value || 70, water: clamp(+$('gW').value || 8, 1, 20)};
+  S.plan = S.plan || {notes: [], warn: [], prio: [], micro: defaultMicro(S.goals.kcal), sfatPct: 10};
+  if (+$('gNa').value) S.plan.micro.na.v = +$('gNa').value;
+  if (+$('gFib').value) S.plan.micro.fib.v = +$('gFib').value;
+  S.plan.micro.sfat.v = r0(S.goals.kcal * (S.plan.sfatPct || 10) / 100 / 9);
+  if (!S.plan.notes.length) S.plan = {...S.plan, notes: [{t: `${S.goals.kcal} kcal, protein ${S.goals.p} g, carbs ${S.goals.c} g, fat ${S.goals.f} g.`, why: 'Set by you.'}]};
+  save('goals', 'plan'); renderAll(); hide('shSettings'); toast('Targets saved');
+};
+$('avoidSet').onchange = () => { S.avoid = [...document.querySelectorAll('[data-av]:checked')].map(c => c.dataset.av); save('avoid'); renderAll(); };
+$('usdaKey').onchange = () => { S.usdaKey = $('usdaKey').value.trim(); save('usdaKey'); };
+$('expBtn').onclick = async () => {
+  const data = JSON.stringify({app: 'bite', v: 1, at: new Date().toISOString(), ...S});
+  try { await navigator.clipboard.writeText(data); toast('Backup copied. Paste it into Notes or an email to yourself.'); }
+  catch { $('impText').hidden = false; $('impText').value = data; $('impText').select(); toast('Select all and copy the text below.'); }
+};
+$('impBtn').onclick = () => { $('impText').hidden = false; $('impGo').hidden = false; $('impText').value = ''; $('impText').focus(); };
+$('impGo').onclick = () => {
+  try { const d = JSON.parse($('impText').value); if (d.app !== 'bite') throw 0; Object.keys(S).forEach(k => { if (k in d) S[k] = d[k]; }); save(); renderAll(); hide('shSettings'); toast('Backup restored'); }
+  catch { toast('That doesn’t look like a Bite backup.'); }
+};
+
+// ---------------------------------------------------------------- survey
+$('condList').innerHTML = CONDS.map(([k, n]) => `<label><input type="checkbox" id="c_${k}" value="${k}">${n}</label>`).join('');
+const PACE = {lose: [['0.25','Slow: about 0.5 lb (0.25 kg) a week'],['0.5','Steady: about 1 lb (0.5 kg) a week'],['0.75','Faster: about 1.5 lb (0.7 kg) a week'],['1','Aggressive: about 2 lb (0.9 kg) a week']], gain: [['0.12','Lean: about 0.25 lb (0.1 kg) a week'],['0.25','Steady: about 0.5 lb (0.25 kg) a week']]};
+let svStep = 0, svRes = null;
+const radio = n => document.querySelector(`input[name=${n}]:checked`)?.value;
+const setRadio = (n, v) => { const el = document.querySelector(`input[name=${n}][value="${v}"]`); if (el) el.checked = true; };
+function svUnits() { const imp = radio('units') === 'imp'; document.querySelectorAll('.imp').forEach(e => e.hidden = !imp); document.querySelectorAll('.met').forEach(e => e.hidden = imp); $('svWtL').textContent = imp ? 'Weight lb' : 'Weight kg'; }
+function svPaceOpts() { const g = radio('goal'), o = PACE[g]; $('paceBox').hidden = !o; if (o) { const cur = $('svPace').value; $('svPace').innerHTML = o.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''); $('svPace').value = o.some(x => x[0] === cur) ? cur : o[g === 'lose' ? 1 : 0][0]; } }
+function svSex() { $('pregBox').hidden = radio('sex') !== 'f'; if (radio('sex') !== 'f') $('svPreg').value = ''; }
+document.querySelectorAll('input[name=units]').forEach(e => e.onchange = svUnits);
+document.querySelectorAll('input[name=goal]').forEach(e => e.onchange = svPaceOpts);
+document.querySelectorAll('input[name=sex]').forEach(e => e.onchange = svSex);
+function collect() {
+  const imp = radio('units') === 'imp', lb = 2.20462;
+  const cm = imp ? ((+$('svFt').value || 0) * 12 + (+$('svIn').value || 0)) * 2.54 : +$('svCm').value;
+  const kg = imp ? (+$('svWt').value) / lb : +$('svWt').value;
+  return {units: imp ? 'imp' : 'met', sex: radio('sex'), age: +$('svAge').value, cm: r1(cm), kg: r1(kg), bf: +$('svBf').value || null, goal: radio('goal'), pace: +$('svPace').value || 0,
+    job: +$('svJob').value, ex: +$('svEx').value, extype: radio('extype'), steps: +$('svSteps').value || null, diet: $('svDiet').value, alc: +$('svAlc').value,
+    avoid: AVOID.map(a => a[0]).filter(k => $('av_' + k).checked), preg: $('svPreg').value, conds: CONDS.map(c => c[0]).filter(k => $('c_' + k).checked), meds: $('svMeds').value.trim()};
+}
+function fill(p) {
+  if (!p) { AVOID.forEach(([k]) => $('av_' + k).checked = S.avoid.includes(k)); return; }
+  setRadio('units', p.units || 'imp'); svUnits(); if (p.sex) setRadio('sex', p.sex); svSex();
+  $('svAge').value = p.age || '';
+  if (p.units === 'met') { $('svCm').value = p.cm || ''; $('svWt').value = p.kg || ''; }
+  else { const ins = (p.cm || 0) / 2.54; $('svFt').value = p.cm ? Math.floor(ins / 12) : ''; $('svIn').value = p.cm ? Math.round(ins % 12) : ''; $('svWt').value = p.kg ? r0(p.kg * 2.20462) : ''; }
+  $('svBf').value = p.bf || ''; setRadio('goal', p.goal || 'keep'); svPaceOpts(); if (p.pace) $('svPace').value = String(p.pace);
+  $('svJob').value = String(p.job || 1.2); $('svEx').value = String(p.ex ?? 0); setRadio('extype', p.extype || 'mix'); $('svSteps').value = p.steps ? String(p.steps) : '';
+  $('svDiet').value = p.diet || 'omni'; $('svAlc').value = String(p.alc || 0); $('svPreg').value = p.preg || '';
+  AVOID.forEach(([k]) => $('av_' + k).checked = (p.avoid || S.avoid).includes(k));
+  CONDS.forEach(([k]) => $('c_' + k).checked = (p.conds || []).includes(k)); $('svMeds').value = p.meds || '';
+}
+function svValidate() {
+  if (svStep !== 0) return '';
+  const p = collect();
+  if (!p.sex) return 'Choose female or male.';
+  if (!(p.age >= 13 && p.age <= 110)) return 'Enter your age.';
+  if (!(p.cm >= 120 && p.cm <= 230)) return 'Enter your height.';
+  if (!(p.kg >= 30 && p.kg <= 300)) return 'Enter your weight.';
+  if (p.bf && !(p.bf >= 3 && p.bf <= 60)) return 'Body fat should be between 3 and 60%, or leave it blank.';
+  return '';
+}
+// evidence-based formulas, then adjustments for diagnosed conditions
+function computePlan(p) {
+  const notes = [], warn = [], pr = new Set(), f = p.sex === 'f', m = !f, a = p.age, hM = p.cm / 100, bmi = p.kg / (hM * hM), C = k => p.conds.includes(k);
+  let bmr, how;
+  if (p.bf) { bmr = 370 + 21.6 * p.kg * (1 - p.bf / 100); how = 'Katch-McArdle formula (uses your body fat)'; }
+  else { bmr = 10 * p.kg + 6.25 * p.cm - 5 * a + (m ? 5 : -161); how = 'Mifflin-St Jeor formula'; }
+  let pal = p.job + p.ex; if (p.steps) { const sp = p.steps < 5000 ? 1.2 : p.steps < 10000 ? 1.35 : p.steps < 12500 ? 1.5 : 1.65; pal = Math.max(pal, sp + p.ex * .6); }
+  pal = clamp(pal, 1.2, 2.2);
+  const tdee = bmr * pal; let kcal = tdee, adj = 0;
+  const preg = /^t/.test(p.preg), bf = p.preg === 'bf';
+  if (p.goal === 'lose' && !preg && !bf) adj = -p.pace * 1100;
+  if (p.goal === 'gain') adj = p.pace * 1100;
+  if (p.goal === 'lose' && (preg || bf)) warn.push('Weight loss targets are turned off during pregnancy and breastfeeding. Talk to your doctor about weight goals.');
+  if (p.goal === 'lose' && bmi < 20) { adj = 0; warn.push('Your BMI is already at the low end of the healthy range, so this plan keeps calories at maintenance. Check with your doctor before trying to lose weight.'); }
+  kcal += adj;
+  if (p.preg === 't2') { kcal += 340; notes.push({t: '+340 kcal for the 2nd trimester.', why: 'Standard pregnancy guidance.'}); }
+  if (p.preg === 't3') { kcal += 452; notes.push({t: '+452 kcal for the 3rd trimester.', why: 'Standard pregnancy guidance.'}); }
+  if (bf) { kcal += 330; notes.push({t: '+330 kcal for breastfeeding.', why: 'Standard lactation guidance.'}); }
+  const floor = Math.max(m ? 1500 : 1200, bmr);
+  if (kcal < floor) { kcal = floor; warn.push(`Calories are held at ${(Math.round(floor / 10) * 10).toLocaleString()} kcal${floor > (m ? 1500 : 1200) ? ', your resting burn,' : ''} so you don't under-eat. To lose faster, add activity rather than eating less, or work with your doctor.`); }
+  if (C('masld') && p.goal !== 'lose' && bmi >= 25) notes.push({t: 'Losing 7–10% of body weight is the main treatment for fatty liver. Think about choosing "Lose fat".', why: 'Liver association guidance.'});
+  kcal = Math.round(kcal / 10) * 10;
+  notes.unshift({t: `${kcal.toLocaleString()} kcal a day: ${r0(tdee).toLocaleString()} to maintain${adj ? `, ${adj < 0 ? 'minus' : 'plus'} ${Math.abs(r0(adj))} for your goal` : ''}.`, why: `Resting burn ${r0(bmr)} kcal (${how}) × activity ${pal.toFixed(2)}.`});
+  const refKg = bmi > 30 ? 25 * hM * hM + .25 * (p.kg - 25 * hM * hM) : p.kg;
+  const lifts = p.extype !== 'cardio' && p.ex > 0;
+  let ppk = p.goal === 'lose' ? (lifts ? 2.0 : 1.6) : p.goal === 'gain' ? 1.8 : (p.ex > 0 ? (lifts ? 1.6 : 1.3) : 1.0);
+  if (a >= 65) ppk = Math.max(ppk, 1.2); if (C('pcos')) ppk = Math.max(ppk, 1.6); if (C('osteo')) ppk = Math.max(ppk, 1.2);
+  let pg = ppk * refKg; if (preg && p.preg !== 't1') pg += 25; if (bf) pg += 25;
+  if (C('ckd')) { pg = .7 * refKg; notes.push({t: `Protein set to ${r0(pg)} g (about 0.7 g per kg).`, why: 'Lower protein helps protect kidney function in CKD (KDOQI guidance suggests 0.55–0.8 g/kg). Confirm the exact amount with your nephrologist.'}); }
+  if (C('dial')) { pg = 1.2 * refKg; notes.push({t: `Protein set to ${r0(pg)} g (1.2 g per kg).`, why: 'Dialysis removes protein, so needs go up (KDOQI guidance: 1.0–1.2 g/kg).'}); }
+  pg = r0(pg);
+  let fatPct = p.diet === 'med' ? .35 : .3, cap = null, carbG = null;
+  if (p.diet === 'keto') carbG = 30;
+  if (p.diet === 'lowcarb') cap = .26;
+  if (C('t2d')) { cap = Math.min(cap ?? 1, .4); notes.push({t: 'Carbs capped at 40% of calories and spread across meals. Carbs per meal show in your log.', why: 'Moderate carb intake helps blood sugar in type 2 diabetes and prediabetes (ADA guidance allows a range; your care team may set a specific number).'}); }
+  if (C('pcos')) { cap = Math.min(cap ?? 1, .4); notes.push({t: 'Moderate carbs (≤40%) and higher protein.', why: 'Can improve insulin resistance, which is common with PCOS.'}); }
+  if (C('t1d')) notes.push({t: 'Carbs per meal show in your log to help with insulin dosing.', why: 'Follow the carb targets and ratios your diabetes team gave you.'});
+  let fg, cg;
+  if (carbG != null) { cg = carbG; fg = r0((kcal - pg * 4 - cg * 4) / 9); }
+  else { fg = r0(Math.max(kcal * fatPct, .6 * p.kg) / 9); cg = r0((kcal - pg * 4 - fg * 9) / 4); if (cap && cg * 4 > kcal * cap) { cg = r0(kcal * cap / 4); fg = r0((kcal - pg * 4 - cg * 4) / 9); } }
+  if (cg < 0) { cg = 0; fg = r0((kcal - pg * 4) / 9); }
+  notes.splice(1, 0, {t: `Protein ${pg} g, carbs ${cg} g, fat ${fg} g.`, why: `Protein ${(pg / p.kg).toFixed(1)} g per kg of body weight for your goal and training; fat ${r0(fg * 9 / kcal * 100)}% of calories; the rest from carbs.`});
+  const mi = defaultMicro(kcal);
+  mi.k.v = m ? 3400 : 2600; if (a < 19) mi.k.v = m ? 3000 : 2300;
+  mi.ca.v = a < 19 ? 1300 : (f && a > 50) || a > 70 ? 1200 : 1000;
+  mi.fe.v = m ? (a < 19 ? 11 : 8) : (a < 19 ? 15 : a <= 50 ? 18 : 8); if (preg) mi.fe.v = 27; if (bf) mi.fe.v = 9;
+  mi.mg.v = m ? (a < 19 ? 410 : a <= 30 ? 400 : 420) : (a < 19 ? 360 : a <= 30 ? 310 : 320); if (preg) mi.mg.v += 40;
+  mi.vd.v = a > 70 ? 20 : 15; mi.vc.v = m ? 90 : 75; if (preg) mi.vc.v = 85; if (bf) mi.vc.v = 120;
+  mi.b12.v = preg ? 2.6 : bf ? 2.8 : 2.4; mi.fol.v = preg ? 600 : bf ? 500 : 400;
+  let sfatPct = 10;
+  if (p.diet === 'vegan' || p.diet === 'veg') { pr.add('b12'); notes.push({t: 'Vitamin B12 is a priority.', why: p.diet === 'vegan' ? 'B12 is found almost only in animal foods, so vegans generally need a supplement or fortified foods.' : 'Vegetarians often run low on B12.'}); mi.fe.v = r0(mi.fe.v * 1.8); notes.push({t: `Iron target raised to ${mi.fe.v} mg.`, why: 'Iron from plants is absorbed less well, so the recommended intake is 1.8× higher for vegetarians and vegans.'}); }
+  if (preg) { pr.add('fol'); pr.add('fe'); notes.push({t: 'Folate (600 mcg) and iron (27 mg) are priorities.', why: 'Needs rise in pregnancy. Most doctors also recommend a prenatal vitamin.'}); }
+  if (f && a >= 19 && a <= 50 && !preg) pr.add('fe'); if (a > 50) pr.add('b12');
+  if (C('htn')) { mi.na.v = 1500; pr.add('na'); notes.push({t: 'Sodium limit 1,500 mg a day.', why: 'American Heart Association goal for high blood pressure. The DASH pattern (more fruit, vegetables, beans and low-fat dairy) also helps.'}); }
+  if (C('chol')) { sfatPct = 6; pr.add('sfat'); mi.fib.v = Math.max(mi.fib.v, 30); notes.push({t: 'Saturated fat under 6% of calories, fiber at least 30 g.', why: 'Lowers LDL cholesterol (American Heart Association guidance). Soluble fiber from oats, beans and barley helps most.'}); }
+  if (C('t2d') || C('masld')) { mi.fib.v = Math.max(mi.fib.v, 30); pr.add('fib'); notes.push({t: 'Fiber at least 30 g, and keep added sugar low (under 5% of calories).', why: C('t2d') ? 'Steadier blood sugar.' : 'Sugar, especially from drinks, worsens fatty liver.'}); }
+  if (C('ckd') || C('dial')) { mi.na.v = Math.min(mi.na.v, 2000); mi.k.skip = 1; notes.push({t: 'Sodium limit 2,000 mg. Potassium has no target.', why: 'Kidney disease can make potassium build up. Your care team will tell you whether to limit potassium and phosphorus, which this app doesn’t track.'}); }
+  if (C('ibs')) { mi.fib.v = Math.min(mi.fib.v, 25); notes.push({t: 'Fiber target set to 25 g.', why: 'Increase fiber slowly. Soluble fiber (oats, psyllium) is usually better tolerated. A dietitian can guide a low-FODMAP trial.'}); }
+  if (C('celiac')) { notes.push({t: 'Strictly gluten-free. Recipes flag gluten and offer swaps.', why: 'Always check labels too. Celiac disease can lower iron, calcium, vitamin D and B12, so those are watched closely.'}); ['fe','ca','vd','b12'].forEach(k => pr.add(k)); }
+  if (C('gout')) notes.push({t: 'Go easy on organ meats, shellfish, beer and sugary drinks.', why: 'They raise uric acid. Low-fat dairy and cherries may help. Drink plenty of water.'});
+  if (C('hypo')) notes.push({t: 'No calorie change for an underactive thyroid that’s treated.', why: 'Take your thyroid pill 30–60 minutes before food, away from calcium and iron supplements.'});
+  if (C('osteo')) { mi.ca.v = 1200; mi.vd.v = 20; pr.add('ca'); pr.add('vd'); notes.push({t: 'Calcium 1,200 mg and vitamin D 20 mcg (800 IU).', why: 'Bone Health & Osteoporosis Foundation guidance.'}); }
+  if (C('anemia')) { pr.add('fe'); pr.add('vc'); notes.push({t: 'Iron is a priority. Eat vitamin C with iron-rich foods.', why: 'Vitamin C boosts iron absorption. Take any iron supplement exactly as your doctor prescribed.'}); }
+  if (C('lowd')) { pr.add('vd'); notes.push({t: 'Vitamin D is a priority.', why: 'Food rarely covers a deficiency. Follow your doctor’s supplement dose.'}); }
+  if (C('lowb12')) { pr.add('b12'); notes.push({t: 'Vitamin B12 is a priority.', why: 'Follow your doctor’s treatment plan. Some people need shots rather than food or pills.'}); }
+  if (p.alc === 2) notes.push({t: 'Drinks count too.', why: 'Alcohol has 7 kcal per gram and is easy to forget, so log it.'});
+  if (/warfarin|coumadin/i.test(p.meds)) notes.push({t: 'You take warfarin: keep vitamin K steady.', why: 'Eat about the same amount of leafy greens each week instead of big swings, and talk to your doctor before changing your diet.'});
+  if (/metformin/i.test(p.meds)) { pr.add('b12'); notes.push({t: 'Vitamin B12 is watched.', why: 'Long-term metformin can lower B12.'}); }
+  if (a < 18) warn.push('These formulas are designed for adults. Teens should set nutrition goals with a doctor.');
+  mi.sfat.v = r0(kcal * sfatPct / 100 / 9);
+  let wg = clamp(Math.round(p.kg * 35 / 240), 6, 16); if (preg) wg += 1; if (bf) wg += 3;
+  if (C('dial')) { wg = S.goals.water || 8; notes.push({t: 'Water goal not changed.', why: 'Dialysis usually comes with a fluid limit. Set the glass count to match it.'}); }
+  if (p.avoid.length) notes.push({t: `Avoiding: ${p.avoid.map(k => AVOID.find(x => x[0] === k)[1].toLowerCase()).join(', ')}.`, why: 'Recipes flag these and suggest swaps. Always check labels yourself.'});
+  return {goals: {kcal, p: pg, c: cg, f: fg, water: wg}, plan: {notes, warn, prio: [...pr], micro: mi, sfatPct, bmr: r0(bmr), tdee: r0(tdee)}};
+}
+function renderResult() {
+  const {goals: g, plan: pl} = svRes, mi = pl.micro;
+  $('svResult').innerHTML = `<div class="big4"><div><b>${g.kcal.toLocaleString()}</b>kcal</div><div><b>${g.p}g</b>protein</div><div><b>${g.c}g</b>carbs</div><div><b>${g.f}g</b>fat</div></div>
+  ${pl.warn.map(w => `<p class="note" style="color:var(--warn)">${esc(w)}</p>`).join('')}
+  <h3>Why these numbers</h3><div class="plan"><ul>${pl.notes.map(n => `<li>${esc(n.t)} <small>${esc(n.why)}</small></li>`).join('')}</ul></div>
+  <h3>Daily vitamins and minerals</h3><div class="card">${MICRO.filter(m => !mi[m.k].skip).map(m => `<div class="nut"><span>${m.n}${pl.prio.includes(m.k) ? ' ★' : ''}</span><span></span><span>${mi[m.k].max ? 'max ' : ''}${fmt(mi[m.k].v)} ${m.u}</span></div>`).join('')}</div>
+  <p class="note">Based on standard formulas and guidelines (Dietary Reference Intakes, ADA, AHA, KDOQI). This isn’t medical advice: if your doctor or dietitian gave you specific numbers, use theirs in Settings.</p>`;
+}
+function svGo(n) {
+  svStep = clamp(n, 0, 5);
+  document.querySelectorAll('.svstep').forEach(d => d.hidden = +d.dataset.sv !== svStep);
+  $('svProg').style.width = ((svStep + 1) / 6 * 100) + '%'; $('svStepLbl').textContent = `Step ${svStep + 1} of 6`;
+  $('svBack').style.visibility = svStep ? 'visible' : 'hidden';
+  $('svNext').textContent = svStep === 4 ? 'See my targets' : svStep === 5 ? 'Use these targets' : 'Next';
+  $('svStatus').textContent = '';
+  if (svStep === 5) { svRes = computePlan(collect()); renderResult(); }
+  $('shSurvey').scrollTop = 0;
+}
+$('svNext').onclick = () => {
+  const err = svValidate(); if (err) { $('svStatus').textContent = err; $('svStatus').className = 'status err'; return; }
+  if (svStep < 5) return svGo(svStep + 1);
+  S.profile = collect(); S.avoid = S.profile.avoid; S.goals = {...S.goals, ...svRes.goals}; S.plan = svRes.plan;
+  save('profile', 'avoid', 'goals', 'plan'); renderAll(); hideAll(); toast('Your personal targets are set');
+};
+$('svBack').onclick = () => svGo(svStep - 1);
+function openSurvey() { fill(S.profile); if (!S.profile) { svUnits(); svPaceOpts(); svSex(); } svGo(0); show('shSurvey'); }
+$('startSurvey').onclick = openSurvey; $('setSurvey').onclick = () => { hide('shSettings'); openSurvey(); }; $('editPlan').onclick = openSurvey;
+svUnits(); svPaceOpts(); svSex();
+
+// ---------------------------------------------------------------- navigation & events
+let page = 'today';
+function go(p) {
+  page = p; $('pgToday').hidden = p !== 'today'; $('pgRecipes').hidden = p !== 'recipes';
+  document.querySelectorAll('.dock [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === p));
+  if (p === 'recipes') renderRecipes(); window.scrollTo(0, 0);
+}
+document.querySelector('.dock').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.go) go(b.dataset.go);
+  if (b.dataset.act === 'search') openSearch();
+  if (b.dataset.act === 'speak') openSpeak();
+  if (b.dataset.act === 'scan') openScanner();
+};
+$('prev').onclick = () => { day = addDays(day, -1); renderToday(); };
+$('next').onclick = () => { if (key(day) < today()) { day = addDays(day, 1); renderToday(); } };
+$('meals').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.add) openSearch(b.dataset.add);
+  if (b.dataset.del) { const x = S.entries.find(z => z.id === b.dataset.del); S.entries = S.entries.filter(z => z.id !== b.dataset.del); save('entries'); renderToday(); toast('Removed ' + x.name, () => { S.entries.push(x); save('entries'); renderToday(); }); }
+  if (b.dataset.ed) openEdit(b.dataset.ed);
+};
+$('water').onclick = e => { const b = e.target.closest('[data-w]'); if (!b) return; const k = key(day), i = +b.dataset.w, cur = S.water[k] || 0; S.water[k] = i < cur && i === cur - 1 ? i : i + 1; save('water'); renderToday(); };
+$('recent').onclick = e => {
+  const b = e.target.closest('[data-re]'); if (!b) return; const src = recentItems[+b.dataset.re];
+  const food = entryFood(src);
+  const ne = food && src.amt != null ? makeEntry(food, src.amt, src.ui || 0, guessMeal()) : {...src, id: newId(), day: key(day), meal: guessMeal(), at: Date.now()};
+  if (src.recipe) { ne.recipe = src.recipe; ne.name = src.name; ne.fid = null; ne.snap = src.snap; }
+  addEntries([ne], `Added ${src.name.split(',')[0]} to ${guessMeal()}`);
+};
+$('alerts').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.show) { const p = $('alerts').querySelector(`[data-tip="${b.dataset.show}"]`); p.hidden = !p.hidden; }
+  if (b.dataset.dis) { S.dismissed[b.dataset.dis] = Date.now() + 7 * 864e5; save('dismissed'); renderToday(); }
+};
+function renderAll() { if (!BANK.length) return; renderToday(); if (page === 'recipes') renderRecipes(); }
+// refresh "today" when the app comes back after midnight
+document.addEventListener('visibilitychange', () => { if (!document.hidden && BANK.length) renderAll(); });
+
+// offline support
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+boot();
+})();
