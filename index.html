@@ -89,6 +89,7 @@
   <section>
     <div class="chips" id="rMeal"></div>
     <div class="chips" id="rTags"></div>
+    <p class="hint" id="rCount"></p>
     <div id="rList"></div>
   </section>
 </main>
@@ -232,6 +233,7 @@
   <div class="wrap">
     <div class="grab"></div>
     <div class="shtop"><h2 id="rcName">Recipe</h2><button class="fav" id="rcFav" aria-label="Favorite">♡</button><button class="x" data-close aria-label="Close">×</button></div>
+    <img class="rchero" id="rcImg" alt="" hidden>
     <p class="hint" id="rcMeta"></p>
     <div class="tags" id="rcTags"></div>
     <div class="servebox">
@@ -245,10 +247,11 @@
     <ul class="ings" id="rcIngs"></ul>
     <h3>Steps</h3>
     <ol class="steps" id="rcSteps"></ol>
+    <div class="rclinks" id="rcLinks"></div>
     <label for="rcMeal">Meal</label>
     <select id="rcMeal"><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
     <button class="btn" id="rcLog">Log my portion</button>
-    <p class="note">Nutrition is calculated from USDA FoodData Central values for each ingredient.</p>
+    <p class="note">Recipe and photo from TheMealDB. Nutrition is calculated by Bite from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.</p>
   </div>
 </div>
 

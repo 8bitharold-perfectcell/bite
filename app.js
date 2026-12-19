@@ -191,7 +191,7 @@ async function boot() {
     const [fb, rc] = await Promise.all([
       fetchJSON('data/foods.json', n => { $('bootBar').style.width = Math.min(95, n / 2.7e6 * 95) + '%'; $('bootTxt').textContent = `Loading your food bank… ${(n / 1e6).toFixed(1)} MB`; }),
       fetchJSON('data/recipes.json')]);
-    BANK = fb.foods; RECIPES = rc.recipes; SWAPS = rc.swaps; KEYWORDS = rc.keywords.map(([p, c]) => [new RegExp(p, 'i'), c]);
+    BANK = fb.foods; RECIPES = rc.recipes; S.favs = S.favs.filter(id => RECIPES.some(r => r.id === id)); SWAPS = rc.swaps; KEYWORDS = rc.keywords.map(([p, c]) => [new RegExp(p, 'i'), c]);
     buildIndex();
     $('bootBar').style.width = '100%';
     $('boot').style.opacity = 0; setTimeout(() => $('boot').hidden = true, 300);
@@ -780,19 +780,18 @@ $('edSave').onclick = () => {
 
 // ---------------------------------------------------------------- recipes
 let rMeal = 'all', rTag = null, rc = null, rcPort = 1;
-const MEALART = {
-  breakfast: ['#ffd23f', '<svg viewBox="0 0 64 64"><ellipse cx="32" cy="36" rx="24" ry="20" fill="#fff"/><circle cx="34" cy="34" r="9" fill="#ff9f1c"/><circle cx="31" cy="31" r="3" fill="#ffd9a0"/></svg>'],
-  lunch: ['#7bd389', '<svg viewBox="0 0 64 64"><path d="M8 30h48a24 22 0 0 1-48 0z" fill="#fff"/><circle cx="22" cy="27" r="6" fill="#2e8b57"/><circle cx="33" cy="25" r="6" fill="#ff5a36"/><circle cx="43" cy="27" r="6" fill="#f6c445"/><rect x="18" y="50" width="28" height="4" rx="2" fill="#fff"/></svg>'],
-  dinner: ['#ff8c69', '<svg viewBox="0 0 64 64"><circle cx="32" cy="34" r="22" fill="#fff"/><circle cx="32" cy="34" r="14" fill="#ffe1d6"/><path d="M26 30c4-6 12-6 14 0-2 6-10 8-14 0z" fill="#c2410c"/><circle cx="36" cy="40" r="3" fill="#2e8b57"/><circle cx="28" cy="40" r="3" fill="#2e8b57"/></svg>'],
-  snack: ['#8ec5ff', '<svg viewBox="0 0 64 64"><path d="M32 18c-12-6-24 2-22 18s12 22 22 18c10 4 20-2 22-18S44 12 32 18z" fill="#ff5a5f"/><path d="M32 18c0-6 4-10 8-11" stroke="#5b3a29" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M36 12c6-4 12-2 12-2s-4 6-12 4z" fill="#2e8b57"/><ellipse cx="22" cy="30" rx="4" ry="7" fill="#fff" opacity=".35"/></svg>']};
-const art = r => `<div class="rart" style="background:${MEALART[r.meal][0]}">${MEALART[r.meal][1]}</div>`;
+const MEALCOL = {breakfast: '#ffd23f', main: '#ff8c69', side: '#7bd389', dessert: '#c7a0ff'};
+const MEALLBL = {breakfast: 'Breakfast', main: 'Main', side: 'Side or starter', dessert: 'Dessert'};
+const art = (r, size = 'small') => `<div class="rart" style="background:${MEALCOL[r.meal] || '#ff8c69'}">${r.img ? `<img loading="lazy" src="${esc(r.img)}/${size}" alt="" onerror="this.remove()">` : ''}</div>`;
+const serves = r => `serves ${r.est ? 'about ' : ''}${r.servings}`;
 const TAGLBL = {'high-protein':'High protein','low-carb':'Low carb','under-400':'Under 400 kcal','low-sodium':'Low sodium','high-fiber':'High fiber','heart-healthy':'Heart healthy','vegan':'Vegan','vegetarian':'Vegetarian','gluten-free':'Gluten free','dairy-free':'Dairy free'};
 function recipeNutr(r) {
   const sw = S.rswaps[r.id] || {}, tot = Object.fromEntries(NUT.map(k => [k, 0]));
   r.ing.forEach((ing, i) => {
     let fi = ing.f, g = ing.g;
     if (sw[i] != null && SWAPS[ing.cat]?.[sw[i]]) { const s = SWAPS[ing.cat][sw[i]]; fi = s.f; g = ing.g * s.r; }
-    const row = BANK[fi]; NUT.forEach((k, j) => tot[k] += (row[3 + j] || 0) * g / 100);
+    const row = BANK[fi]; if (!row) return; // tiny amounts that aren't counted
+    NUT.forEach((k, j) => tot[k] += (row[3 + j] || 0) * g / 100);
   });
   return Object.fromEntries(NUT.map(k => [k, tot[k] / r.servings]));
 }
@@ -806,7 +805,7 @@ function conflicts(r) {
 function fixable(r) { return conflicts(r).every(i => swapOptions(r.ing[i].cat).length); }
 function goalScore(r) {
   const n = recipeNutr(r), g = S.goals, c = conds(), d = S.profile?.diet, goal = S.profile?.goal || 'keep';
-  const share = {breakfast: .25, lunch: .3, dinner: .35, snack: .1}[r.meal], budget = g.kcal * share;
+  const share = {breakfast: .25, main: .35, side: .15, dessert: .12}[r.meal] || .3, budget = g.kcal * share;
   const pd = n.p * 4 / Math.max(n.kcal, 1); let s = pd * 10, why = [];
   if (pd >= .3) why.push('high protein');
   s -= Math.abs(n.kcal - budget) / budget * 3;
@@ -823,31 +822,36 @@ function renderRecipes() {
   const a = avoidSet();
   $('rSub').textContent = S.profile ? `Matched to your goals${a.size ? ' and foods you avoid' : ''}` : 'Take the survey on Today for picks matched to you';
   const scored = RECIPES.map(r => ({r, ...goalScore(r)}));
-  const picks = scored.filter(x => fixable(x.r)).sort((x, y) => y.s - x.s);
-  const meal = guessMeal().toLowerCase().replace('snacks', 'snack');
+  let picks = scored.filter(x => fixable(x.r) && x.r.meal !== 'dessert').sort((x, y) => y.s - x.s);
+  const clean = picks.filter(x => !x.cf); if (clean.length >= 6) picks = clean; // prefer recipes that already fit your diet
+  const meal = new Date().getHours() < 11 ? 'breakfast' : 'main';
   const top = [...picks.filter(x => x.r.meal === meal).slice(0, 3), ...picks.filter(x => x.r.meal !== meal)].slice(0, 6);
   $('rPickWhy').textContent = S.profile ? (S.profile.goal === 'lose' ? 'For fat loss' : S.profile.goal === 'gain' ? 'For muscle gain' : 'For maintenance') : '';
   $('rPicks').innerHTML = top.map(x => rCard(x, true)).join('');
-  $('rMeal').innerHTML = [['all','All'],['fav','♥ Favorites'],['breakfast','Breakfast'],['lunch','Lunch'],['dinner','Dinner'],['snack','Snacks']].map(([k, l]) => `<button data-m="${k}" class="${rMeal === k ? 'on' : ''}">${l}</button>`).join('');
+  $('rMeal').innerHTML = [['all','All'],['fav','♥ Favorites'],['breakfast','Breakfast'],['main','Mains'],['side','Sides & starters'],['dessert','Desserts']].map(([k, l]) => `<button data-m="${k}" class="${rMeal === k ? 'on' : ''}">${l}</button>`).join('');
   $('rTags').innerHTML = ['high-protein','low-carb','under-400','high-fiber','low-sodium','heart-healthy','vegan','vegetarian','gluten-free','dairy-free'].map(t => `<button data-t="${t}" class="${rTag === t ? 'on' : ''}">${TAGLBL[t]}</button>`).join('');
   const q = $('rSearch').value.trim().toLowerCase();
   let list = scored.filter(x => (rMeal === 'all' || (rMeal === 'fav' ? S.favs.includes(x.r.id) : x.r.meal === rMeal))
     && (!rTag || x.r.tags.includes(rTag) || x.r.diets.includes(rTag))
-    && (!q || x.r.name.toLowerCase().includes(q) || x.r.ing.some(i => i.t.toLowerCase().includes(q))));
-  list.sort((x, y) => y.s - x.s);
+    && (!q || (x.r.name + ' ' + x.r.area + ' ' + x.r.cat).toLowerCase().includes(q) || x.r.ing.some(i => i.t.toLowerCase().includes(q))));
+  list.sort((x, y) => (!!x.cf - !!y.cf) || y.s - x.s); // recipes that already fit your diet first
   $('rPickSec').hidden = !!(q || rTag || rMeal !== 'all');
-  $('rList').innerHTML = list.length ? list.map(x => rCard(x, false)).join('') : `<p class="hint">${rMeal === 'fav' ? 'Tap ♡ on a recipe to save it here.' : 'No recipes match.'}</p>`;
+  const shown = list.slice(0, rShow);
+  $('rList').innerHTML = list.length ? shown.map(x => rCard(x, false)).join('') + (list.length > rShow ? `<button class="btn ghost" id="rMore">Show more (${list.length - rShow} left)</button>` : '') : `<p class="hint">${rMeal === 'fav' ? 'Tap ♡ on a recipe to save it here.' : 'No recipes match.'}</p>`;
+  $('rCount').textContent = `${list.length} recipe${list.length === 1 ? '' : 's'}`;
 }
+let rShow = 30;
+$('rList').addEventListener('click', e => { if (e.target.id === 'rMore') { rShow += 30; renderRecipes(); } });
 function rCard(x, big) {
   const {r, n, cf} = x, fav = S.favs.includes(r.id);
   const mac = `<div class="rmac"><span>${r0(n.kcal)} kcal</span><span>P ${r0(n.p)}</span><span>C ${r0(n.c)}</span><span>F ${r0(n.f)}</span></div>`;
-  const sub = `${r.mins} min · ${r.servings} serving${r.servings > 1 ? 's' : ''}${cf ? ` · ${cf} swap${cf > 1 ? 's' : ''} needed` : ''}`;
-  if (big) return `<button class="rcard" data-r="${r.id}">${art(r)}<div class="rbody"><b>${esc(r.name)}</b>${mac}<small>${cf ? `${cf} swap${cf > 1 ? 's' : ''} to fit your diet` : x.why.length ? esc(x.why.slice(0, 2).join(' · ')) : sub}</small></div></button>`;
+  const sub = `${esc(r.area ? r.area + ' · ' : '')}${serves(r)}${cf ? ` · ${cf} swap${cf > 1 ? 's' : ''} needed` : ''}`;
+  if (big) return `<button class="rcard" data-r="${r.id}">${art(r, 'medium')}<div class="rbody"><b>${esc(r.name)}</b>${mac}<small>${cf ? `${cf} swap${cf > 1 ? 's' : ''} to fit your diet` : x.why.length ? esc(x.why.slice(0, 2).join(' · ')) : sub}</small></div></button>`;
   return `<div class="rrow"><button class="rrow" style="border:0;padding:0" data-r="${r.id}">${art(r)}<div class="rbody"><b>${esc(r.name)}</b>${mac}<small>${sub}</small></div></button><button class="heart" data-fav="${r.id}" aria-label="Favorite">${fav ? '♥' : '♡'}</button></div>`;
 }
-$('rMeal').onclick = e => { const b = e.target.closest('button'); if (b) { rMeal = b.dataset.m; renderRecipes(); } };
-$('rTags').onclick = e => { const b = e.target.closest('button'); if (b) { rTag = rTag === b.dataset.t ? null : b.dataset.t; renderRecipes(); } };
-$('rSearch').oninput = () => { clearTimeout(srT); srT = setTimeout(renderRecipes, 150); };
+$('rMeal').onclick = e => { const b = e.target.closest('button'); if (b) { rMeal = b.dataset.m; rShow = 30; renderRecipes(); } };
+$('rTags').onclick = e => { const b = e.target.closest('button'); if (b) { rTag = rTag === b.dataset.t ? null : b.dataset.t; rShow = 30; renderRecipes(); } };
+$('rSearch').oninput = () => { clearTimeout(srT); srT = setTimeout(() => { rShow = 30; renderRecipes(); }, 150); };
 document.addEventListener('click', e => {
   const f = e.target.closest('[data-fav]'); if (f) { toggleFav(f.dataset.fav); return; }
   const b = e.target.closest('[data-r]'); if (b && !e.target.closest('#shRecipe')) openRecipe(b.dataset.r);
@@ -857,10 +861,12 @@ function openRecipe(id, meal) {
   rc = RECIPES.find(r => r.id === id); if (!rc) return;
   rcPort = 1; openSw = -1;
   $('rcName').textContent = rc.name; $('rcFav').textContent = S.favs.includes(rc.id) ? '♥' : '♡';
-  $('rcMeta').textContent = `${rc.mins} minutes · makes ${rc.servings} serving${rc.servings > 1 ? 's' : ''}`;
+  $('rcMeta').textContent = [rc.area, MEALLBL[rc.meal], `${serves(rc)}${rc.est ? ' (estimated)' : ''}`].filter(Boolean).join(' · ');
+  $('rcImg').hidden = !rc.img; if (rc.img) { $('rcImg').src = rc.img; $('rcImg').alt = rc.name; }
+  $('rcLinks').innerHTML = [rc.src && `<a href="${esc(rc.src)}" target="_blank" rel="noopener">Original recipe ↗</a>`, rc.yt && `<a href="${esc(rc.yt)}" target="_blank" rel="noopener">Watch the video ↗</a>`].filter(Boolean).join('');
   $('rcTags').innerHTML = [...rc.tags, ...rc.diets.filter(d => ['vegan','vegetarian','gluten-free','dairy-free'].includes(d))].map(t => `<span>${TAGLBL[t] || t}</span>`).join('');
   $('rcSteps').innerHTML = rc.steps.map(s => `<li>${esc(s)}</li>`).join('');
-  $('rcMeal').value = meal || {breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks'}[rc.meal];
+  $('rcMeal').value = meal || {breakfast: 'Breakfast', main: new Date().getHours() < 15 ? 'Lunch' : 'Dinner', side: 'Dinner', dessert: 'Snacks'}[rc.meal];
   renderRecipe(); show('shRecipe');
 }
 let openSw = -1;
@@ -878,10 +884,10 @@ function renderRecipe() {
   $('rcWarn').innerHTML = warn.map(w => `<p class="note" style="color:var(--warn)">${esc(w)}</p>`).join('');
   $('rcIngH').textContent = `Ingredients (for all ${rc.servings} serving${rc.servings > 1 ? 's' : ''})`;
   $('rcIngs').innerHTML = rc.ing.map((ing, i) => {
-    const opts = swapOptions(ing.cat), s = sw[i] != null ? SWAPS[ing.cat]?.[sw[i]] : null, bad = cf.has(i);
+    const opts = ing.f == null ? [] : swapOptions(ing.cat), s = sw[i] != null ? SWAPS[ing.cat]?.[sw[i]] : null, bad = cf.has(i);
     const goalSwap = !bad && !s && opts.some(o => o.good.some(g => need.slice(0, 4).includes(g)));
     const btn = opts.length ? `<button class="swapbtn" data-swi="${i}">${s ? 'Undo' : bad ? 'Swap' : goalSwap ? 'Smart swap' : 'Swap'}</button>` : '';
-    const body = s ? `<span>${esc(s.label)}</span><small>${r0(ing.g * s.r)} g · swapped for ${esc(ing.t)}</small>` : `<span>${esc(ing.t)}</span><small>${r0(ing.g)} g${bad ? ' · contains ' + esc(ing.has.filter(h => a.has(h) || h === 'oats').join(', ')) : ''}</small>`;
+    const body = s ? `<span>${esc(s.label)}</span><small>${r0(ing.g * s.r)} g · swapped for ${esc(ing.t)}</small>` : `<span>${esc(ing.t)}</span><small>${ing.f == null ? 'tiny amount, not counted' : (ing.g < 10 ? r1(ing.g) : r0(ing.g)) + ' g'}${bad ? ' · contains ' + esc(ing.has.filter(h => a.has(h) || h === 'oats').join(', ')) : ''}</small>`;
     const list = openSw === i && !s ? `<div class="swaplist">${opts.map(o => { const sf = bankFood(o.f), sn = calc(sf, ing.g * o.r / rc.servings, gIdx(sf)), on = calc(bankFood(ing.f), ing.g / rc.servings, gIdx(bankFood(ing.f))); const dk = sn.kcal - on.kcal; return `<button data-pick="${i}:${o.i}"><b>${esc(o.label)}</b><small>${esc(o.tip)} · ${dk > 0 ? '+' : ''}${r0(dk)} kcal a serving</small></button>`; }).join('')}</div>` : '';
     return `<li class="${bad ? 'bad' : ''}"><div>${body}${list}</div>${btn}</li>`;
   }).join('');
