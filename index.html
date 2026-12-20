@@ -223,7 +223,7 @@
     <p class="said" id="said" aria-live="polite">Listening…</p>
     <p class="hint" id="spHint">Try: “two scrambled eggs, a slice of whole wheat toast and a medium banana”</p>
     <button class="link" id="spRetry" hidden>Try voice again</button>
-    <details class="micro" id="spTypeBox"><summary>Type or use keyboard dictation</summary><textarea id="spText" placeholder="2 eggs, 1 cup oatmeal, a banana"></textarea><button class="btn ghost" id="spParse">Find these foods</button></details>
+    <details class="micro" id="spTypeBox"><summary>Type or use keyboard dictation</summary><textarea id="spText" enterkeyhint="search" placeholder="2 eggs, 1 cup oatmeal, a banana"></textarea><button class="btn ghost" id="spParse">Find these foods</button></details>
     <div id="spResults"></div>
     <label for="spMeal" id="spMealL" hidden>Meal</label>
     <select id="spMeal" hidden><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
@@ -236,7 +236,7 @@
   <div class="wrap">
     <div class="grab"></div>
     <div class="shtop"><h2 id="pkTitle">Choose the right food</h2><button class="x" data-close aria-label="Close">×</button></div>
-    <input id="pkQ" type="search" aria-label="Search foods" autocomplete="off">
+    <input id="pkQ" type="search" placeholder="Search foods" aria-label="Search foods" autocomplete="off" enterkeyhint="search">
     <div id="pkList"></div>
   </div>
 </div>

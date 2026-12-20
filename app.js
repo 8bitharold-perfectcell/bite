@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '6';
+const APP_VERSION = '7';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -56,6 +56,7 @@ function save(...keys) { (keys.length ? keys : Object.keys(S)).forEach(k => ls.s
 // ---------------------------------------------------------------- food bank
 let BANK = [], RECIPES = [], SWAPS = {}, KEYWORDS = [];
 const today = () => key(new Date());
+let lastToday = today();
 let day = new Date();
 
 function unitsFrom(portions, per) {
@@ -100,11 +101,11 @@ const srcLabel = s => ({found:'USDA Foundation', fndds:'USDA FNDDS', sr:'USDA SR
 
 // ---------------------------------------------------------------- search
 let IDX = [];
-const SYN = {fries:'french fries', oj:'orange juice', pb:'peanut butter', mcdonalds:"mcdonald's", mcds:"mcdonald's", chickfila:'chick-fil-a', 'chick fil a':'chick-fil-a', soda:'soft drink', pop:'soft drink', coke:'cola', 'diet coke':'cola diet', sprite:'soft drink fruit flavored', pepsi:'cola', tater:'potato', yoghurt:'yogurt', donut:'doughnut', bbq:'barbecue', hamburger:'hamburger'};
+const SYN = {fries:'french fries', oj:'orange juice', pb:'peanut butter', pbj:'peanut butter and jelly', 'two percent':'2%', 'one percent':'1%', mcdonalds:"mcdonald's", mcds:"mcdonald's", chickfila:'chick-fil-a', 'chick fil a':'chick-fil-a', soda:'soft drink', pop:'soft drink', coke:'cola', 'diet coke':'cola diet', 'coke zero':'cola diet', sprite:'soft drink fruit flavored', pepsi:'cola', 'diet pepsi':'cola diet', tater:'potato', yoghurt:'yogurt', donut:'doughnut', bbq:'barbecue', hamburger:'hamburger'};
 const STOP = new Set(['a','an','the','of','with','and','some','my','i','had','ate','for','in','on','to','plus','little','bit','piece','pieces','from','at','size','sized','order','ordered','got','get','serving','servings','portion']);
 const tokz = s => s.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9%]+/).filter(Boolean);
 const GENERIC = /^(fish|soft drink|beverages|crustaceans|mollusks|cereals ready-to-eat|candies|spices|game meat|alcoholic beverage)$/i;
-const DRIED = new Set(['dried','dehydrated','powder','dry','freeze','flour','frozen','canned','concentrate']);
+const DRIED = new Set(['dried','dehydrated','powder','dry','freeze','flour','frozen','canned','concentrate','unprepared','uncooked','unbaked','dough','mix','refrigerated']);
 const PRODUCE = /fruit|vegetable|banana|apple|citrus|berr|melon|grape|peach|pear|tomato|lettuce|potato|onion|pepper/i;
 function buildIndex() {
   IDX = BANK.map(r => {
@@ -118,6 +119,7 @@ function buildIndex() {
     let bonus = 0;
     if (t.includes('raw') && PRODUCE.test(r[2] + ' ' + parts[0])) bonus += .8;
     if (t.includes('nfs') || t.includes('ns') || t.includes('plain')) bonus += .8;
+    if (r[1] !== 'chain' && !(r[3 + NUT.length]?.length)) bonus -= .25;
     const odd = t.filter(w => DRIED.has(w));
     return {t, seg, len: t.length, src: r[1], bonus, chainT, odd};
   });
@@ -130,13 +132,14 @@ function qTokens(q) {
 function tokMatch(qt, nt) {
   if (nt.startsWith(qt)) return true;
   if (qt.length > 3) {
+    if (qt.endsWith('s') && nt.startsWith(qt.slice(0, -1))) return true;
     if (qt.endsWith('ies') && nt.startsWith(qt.slice(0, -3) + 'y')) return true;
     const b = qt.replace(/(es|s)$/, '');
     if (b.length > 2 && nt.startsWith(b)) return true;
   }
   return false;
 }
-const sing = w => w.replace(/(ies)$/, 'y').replace(/(es|s)$/, '');
+const sing = w => w.replace(/(ies)$/, 'y').replace(/(sh|ch|x|z|ss|o)es$/, '$1').replace(/s$/, '');
 function scoreTokens(qt, t, seg) {
   let sc = 0; const used = new Set();
   for (const q of qt) {
@@ -145,7 +148,7 @@ function scoreTokens(qt, t, seg) {
     if (best < 0) return null;
     used.add(best);
     sc += best === 0 ? 3 : best < seg ? 2 : 1;
-    if (t[best] === q || sing(t[best]) === sing(q)) sc += 0.6; else sc -= 0.8;
+    if (t[best] === q || t[best] + 's' === q || q + 's' === t[best] || sing(t[best]) === sing(q)) sc += 0.6; else sc -= 0.8;
   }
   // words in the core name (before the first comma) that weren't asked for
   for (let j = 0; j < Math.min(seg, t.length); j++) if (!used.has(j)) sc -= 1.2;
@@ -289,8 +292,8 @@ function renderToday() {
 }
 function renderWeek() {
   const days = Array.from({length: 7}, (_, i) => addDays(day, i - 6)), vals = days.map(d => totals(dayEntries(key(d))).kcal);
-  const max = Math.max(S.goals.kcal * 1.25, ...vals), logged = vals.filter(v => v > 0);
-  $('week').innerHTML = `<div class="goalline" style="bottom:calc(30px + ${S.goals.kcal / max} * (100% - 44px))"></div>` + days.map((d, i) => `<div class="wk${vals[i] > S.goals.kcal ? ' over' : ''}${key(d) === key(day) ? ' today' : ''}"><i style="height:${vals[i] / max * 100}%"></i><span>${d.toLocaleDateString(undefined, {weekday:'narrow'})}</span></div>`).join('');
+  const max = Math.max(S.goals.kcal * 1.25, ...vals, 1), logged = vals.filter(v => v > 0);
+  $('week').innerHTML = `<div class="goalline" style="bottom:calc(32px + ${S.goals.kcal / max} * (100% - 46px))"></div>` + days.map((d, i) => `<button class="wk${vals[i] > S.goals.kcal ? ' over' : ''}${vals[i] === 0 ? ' emptyday' : ''}${key(d) === key(day) ? ' today' : ''}" data-day="${key(d)}" aria-label="${d.toLocaleDateString(undefined, {weekday:'long', month:'short', day:'numeric'})}: ${r0(vals[i])} kcal"><span class="barwrap"><i style="height:${vals[i] / max * 100}%"></i></span><span>${d.toLocaleDateString(undefined, {weekday:'narrow'})}</span></button>`).join('');
   $('weekAvg').textContent = logged.length ? `Avg ${r0(logged.reduce((a, b) => a + b, 0) / logged.length).toLocaleString()} kcal` : '';
 }
 let recentItems = [];
@@ -352,17 +355,21 @@ $('undoBtn').onclick = () => { undoFn && undoFn(); undoFn = null; $('toast').cla
 
 // ---------------------------------------------------------------- sheets
 const stack = [];
+function syncBodyLock() { document.body?.classList?.toggle('modal-open', stack.length > 0 || !$('scanner').hidden); }
 function show(id) {
   const el = $(id);
   if (!stack.includes(id)) stack.push(id);
   stack.forEach((s, i) => $(s).classList.toggle('up', i === stack.length - 1 && i > 0));
   el.classList.add('on'); el.scrollTop = 0; $('scrim').classList.add('on');
+  syncBodyLock();
 }
 function hide(id) {
   const i = stack.indexOf(id); if (i < 0) return;
   stack.splice(i, 1); $(id).classList.remove('on', 'up');
-  if (id === 'shSpeak') stopRec();
+  if (id === 'shSpeak') abortRec();
+  stack.forEach((s, idx) => $(s).classList.toggle('up', idx === stack.length - 1 && idx > 0));
   if (!stack.length) $('scrim').classList.remove('on');
+  syncBodyLock();
 }
 const hideTop = () => stack.length && hide(stack[stack.length - 1]);
 const hideAll = () => [...stack].forEach(hide);
@@ -409,7 +416,9 @@ $('offBtn').onclick = async () => {
     const d = await (await fetch(url)).json();
     const foods = (d.products || []).map(p => offFood(p, p.code)).filter(Boolean);
     window._off = foods;
-    $('srList').insertAdjacentHTML('afterbegin', foods.length ? `<p class="hint">From Open Food Facts (tap to view and save):</p>` + foods.map((f, i) => foodRow(f, ` data-off="${i}"`)).join('') + '<p class="hint">From the food bank:</p>' : '<p class="hint">Nothing found online either. You can create a custom food from the label.</p>');
+    $('srList').querySelector('.offwrap')?.remove();
+    const html = foods.length ? `<p class="hint">From Open Food Facts (tap to view and save):</p>` + foods.map((f, i) => foodRow(f, ` data-off="${i}"`)).join('') + '<p class="hint">From the food bank:</p>' : '<p class="hint">Nothing found online either. You can create a custom food from the label.</p>';
+    $('srList').insertAdjacentHTML('afterbegin', `<div class="offwrap">${html}</div>`);
   } catch { toast('Couldn’t reach Open Food Facts. Are you online?'); }
   $('offBtn').disabled = false; $('offBtn').textContent = 'Search packaged brands online';
 };
@@ -533,25 +542,27 @@ let reader = null, scanning = false, actx = null;
 function beep() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1100; g.gain.value = .15; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + .12); } catch {} }
 async function openScanner() {
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {}
-  $('scanner').hidden = false; $('scanTxt').textContent = 'Starting camera…';
+  $('scanner').hidden = false; syncBodyLock(); $('scanTxt').textContent = 'Starting camera…';
   if (!window.ZXing) { $('scanTxt').textContent = 'Scanner is still loading. Try again in a second.'; return; }
   if (!navigator.mediaDevices?.getUserMedia) { $('scanTxt').textContent = 'This browser can’t use the camera. Open Bite in Safari.'; return; }
   const Z = window.ZXing, hints = new Map();
   hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128]);
   hints.set(Z.DecodeHintType.TRY_HARDER, true);
-  reader = new Z.BrowserMultiFormatReader(hints, 150);
+  const rd = reader = new Z.BrowserMultiFormatReader(hints, 150);
   scanning = true;
   try {
-    await reader.decodeFromConstraints({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}}, $('video'), (res) => {
-      if (res && scanning) { scanning = false; onCode(res.getText()); }
+    await rd.decodeFromConstraints({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}}, $('video'), (res) => {
+      if (res && scanning && reader === rd) { scanning = false; onCode(res.getText()); }
     });
+    if (!scanning || reader !== rd) { try { rd.reset(); } catch {} return; }
     $('scanTxt').textContent = 'Point at a barcode';
   } catch (e) {
+    if (reader !== rd) return;
     scanning = false;
     $('scanTxt').textContent = /Permission|NotAllowed/i.test(e.name + e.message) ? 'Camera access is off. Turn it on in Settings › Safari › Camera, then try again.' : 'Couldn’t start the camera.';
   }
 }
-function closeScanner() { scanning = false; try { reader?.reset(); } catch {} reader = null; $('scanner').hidden = true; }
+function closeScanner() { scanning = false; try { reader?.reset(); } catch {} reader = null; $('scanner').hidden = true; syncBodyLock(); }
 async function onCode(code) {
   beep(); if (navigator.vibrate) navigator.vibrate(60);
   $('scanTxt').textContent = `Found ${code}. Looking it up…`;
@@ -565,7 +576,7 @@ async function onCode(code) {
 }
 $('scanClose').onclick = closeScanner;
 $('scanType').onclick = () => {
-  closeScanner(); show('shPick'); $('pkTitle').textContent = 'Enter a barcode'; $('pkQ').value = ''; $('pkQ').inputMode = 'numeric'; pkMode = 'code';
+  closeScanner(); show('shPick'); $('pkTitle').textContent = 'Enter a barcode'; $('pkQ').value = ''; $('pkQ').placeholder = 'Enter barcode number'; $('pkQ').inputMode = 'numeric'; pkMode = 'code';
   $('pkList').innerHTML = '<button class="btn" id="pkGo">Look it up</button>';
   setTimeout(() => $('pkQ').focus(), 300);
 };
@@ -574,107 +585,191 @@ $('scanType').onclick = () => {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-let rec = null, live = false, heard = '', silence = null, spItems = [], watchdog = null, spErr = false;
+let rec = null, live = false, heard = '', silence = null, spItems = [], watchdog = null, spErr = false, manualStop = false, spT = null, spComposing = false;
 // iPhone Home Screen apps often expose speech recognition but never start it. When that happens we remember it
 // for a few days and go straight to the keyboard's own dictation mic, which always works.
 const srBroken = () => { const t = ls.get('srBroken', 0); return t && Date.now() - t < 3 * 864e5; };
-function keyboardMode(msg) {
-  stopRec(); $('micBig').classList.remove('live'); $('micBig').classList.add('off');
-  $('said').textContent = msg || 'Tap the 🎤 on your keyboard and say what you ate.';
-  $('spHint').hidden = true; $('spRetry').hidden = !SR; $('spTypeBox').open = true;
-  $('spText').focus(); // opens the keyboard when this runs from a tap
+function abortRec() {
+  clearTimeout(silence); clearTimeout(watchdog); clearTimeout(spT);
+  const r = rec; rec = null; live = false; manualStop = false;
+  $('micBig').classList.remove('live');
+  if (r) { try { r.abort(); } catch {} }
+}
+function stopRec() {
+  clearTimeout(silence); clearTimeout(watchdog); manualStop = true;
+  if (rec && live) { try { rec.stop(); } catch {} }
+}
+function clearSpeakResults() {
+  spItems = []; $('spResults').innerHTML = ''; $('spLog').hidden = true; $('spMeal').hidden = true; $('spMealL').hidden = true;
+}
+function keyboardMode(msg, fromTap = false) {
+  abortRec(); $('micBig').hidden = true; $('micBig').classList.add('off');
+  $('said').textContent = msg || 'Tap the box below, then tap the 🎤 on your keyboard (or type) to log.';
+  $('spHint').hidden = false; $('spRetry').hidden = !SR; $('spTypeBox').open = true;
+  if (fromTap) $('spText').focus(); // opens the keyboard cleanly when triggered by a direct tap
 }
 function openSpeak(meal) {
-  spItems = []; heard = ''; $('spResults').innerHTML = ''; $('spLog').hidden = true; $('spMeal').hidden = true; $('spMealL').hidden = true;
+  abortRec(); clearSpeakResults(); heard = '';
   $('spMeal').value = meal || guessMeal(); $('spText').value = ''; $('spTypeBox').open = false; $('spRetry').hidden = true; $('spHint').hidden = false;
+  $('micBig').hidden = false; $('micBig').classList.remove('off');
   show('shSpeak');
-  if (!SR) keyboardMode('Voice input isn’t available here. Tap the 🎤 on your keyboard and say what you ate.');
-  else if (srBroken()) keyboardMode();
+  if (!SR) keyboardMode('Voice input isn’t available here. Tap the 🎤 on your keyboard or type what you ate.', true);
+  else if (srBroken()) keyboardMode('', true);
   else startRec();
 }
 function srFailed(msg) {
   ls.set('srBroken', Date.now());
-  keyboardMode(msg || (STANDALONE && IOS ? 'iPhone isn’t letting the Home Screen app use voice right now. Tap the box below, then the 🎤 on your keyboard.' : 'Voice input didn’t start. Tap the box below, then the 🎤 on your keyboard.'));
+  keyboardMode(msg || (STANDALONE && IOS ? 'iPhone Home Screen apps block built-in voice. Tap the box below, then the 🎤 on your keyboard.' : 'Voice input didn’t start. Tap the box below, then the 🎤 on your keyboard.'), false);
 }
 function startRec() {
-  clearTimeout(watchdog); spErr = false;
+  abortRec(); spErr = false; manualStop = false;
+  $('micBig').hidden = false; $('micBig').classList.remove('off'); $('spRetry').hidden = true;
   try {
-    rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.maxAlternatives = 1;
-    rec.continuous = !IOS; // continuous mode is unreliable on iPhone; one phrase at a time ends cleanly when you pause
-    let started = false;
-    const ok = () => { if (!started) { started = true; clearTimeout(watchdog); ls.set('srBroken', 0); } };
-    rec.onstart = rec.onaudiostart = ok;
-    rec.onresult = e => {
-      ok(); let interim = '', finalTxt = '';
-      for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) finalTxt += r[0].transcript + ' '; else interim += r[0].transcript; }
-      heard = (finalTxt + interim).replace(/\s+/g, ' ').trim(); $('said').textContent = heard || 'Listening…';
-      clearTimeout(silence); silence = setTimeout(() => stopRec(), 2200);
+    const r = new SR(); rec = r;
+    r.lang = navigator.language || 'en-US'; r.interimResults = true; r.maxAlternatives = 1;
+    r.continuous = !IOS; // continuous mode is unreliable on iPhone; one phrase at a time ends cleanly when you pause
+    let started = false, gotAudio = false;
+    const startAt = Date.now();
+    const markAudio = () => { if (rec !== r) return; started = true; gotAudio = true; clearTimeout(watchdog); ls.set('srBroken', 0); };
+    r.onstart = () => { if (rec !== r) return; started = true; clearTimeout(watchdog); };
+    r.onaudiostart = r.onspeechstart = markAudio;
+    r.onresult = e => {
+      if (rec !== r) return;
+      markAudio(); let interim = '', finalTxt = '';
+      for (let i = 0; i < e.results.length; i++) { const res = e.results[i]; if (res.isFinal) finalTxt += res[0].transcript + ' '; else interim += res[0].transcript; }
+      const txt = (finalTxt + interim).replace(/\s+/g, ' ').trim();
+      if (txt) { heard = txt; $('said').textContent = heard; }
+      clearTimeout(silence); silence = setTimeout(() => stopRec(), IOS ? 2500 : 2200);
     };
-    rec.onerror = e => {
-      live = false; $('micBig').classList.remove('live'); clearTimeout(watchdog);
-      if (e.error === 'aborted') return;
+    r.onerror = e => {
+      if (rec !== r) return;
+      live = false; $('micBig').classList.remove('live'); clearTimeout(watchdog); clearTimeout(silence);
+      if (e.error === 'aborted') { if (!manualStop && !started && !heard) srFailed(); return; }
+      if (e.error === 'no-speech' && heard) return; // let onend parse what was already heard
       spErr = true;
-      if (e.error === 'not-allowed' && IOS && STANDALONE && !started) srFailed('Voice is blocked for the Home Screen app. Check Settings › Safari › Microphone and Settings › Siri. For now, tap the box below, then the 🎤 on your keyboard.');
-      else if (e.error === 'not-allowed') { $('said').textContent = 'Bite isn’t allowed to use the microphone. Turn it on in Settings › Safari › Microphone, then tap the mic. Or use the 🎤 on your keyboard below.'; $('spTypeBox').open = true; }
-      else if (e.error === 'service-not-allowed') srFailed(IOS ? 'Voice needs Siri & Dictation turned on (Settings › Siri). For now, tap the box below, then the 🎤 on your keyboard.' : null);
-      else if (e.error === 'no-speech') $('said').textContent = 'Didn’t catch that. Tap the mic and try again.';
+      if (e.error === 'not-allowed' && IOS && STANDALONE && !started) srFailed('Voice is blocked for the Home Screen app. Check Settings › Safari › Microphone and Settings › Siri, or use the 🎤 on your keyboard below.');
+      else if (e.error === 'not-allowed') { $('said').textContent = 'Bite isn’t allowed to use the microphone. Turn it on in Settings › Safari › Microphone, then tap the mic — or use the 🎤 on your keyboard below.'; $('spTypeBox').open = true; }
+      else if (e.error === 'service-not-allowed') srFailed(IOS ? 'Voice needs Siri & Dictation turned on (Settings › Siri). For now, use the 🎤 on your keyboard below.' : null);
+      else if (e.error === 'no-speech') {
+        if (IOS && STANDALONE && !gotAudio && Date.now() - startAt < 1000) srFailed();
+        else $('said').textContent = 'Didn’t catch that. Tap the mic to try again, or type below.';
+      }
       else if (e.error === 'audio-capture') $('said').textContent = 'Another app is using the microphone. Close it, then tap the mic.';
-      else if (e.error === 'network') $('said').textContent = 'Voice needs an internet connection. Tap the mic to try again, or use the 🎤 on your keyboard below.';
+      else if (e.error === 'network') { $('said').textContent = 'Voice needs an internet connection. Tap the mic to try again, or type below.'; $('spTypeBox').open = true; }
       else srFailed();
     };
-    rec.onend = () => {
+    r.onend = () => {
+      if (rec !== r) return;
       live = false; $('micBig').classList.remove('live'); clearTimeout(silence); clearTimeout(watchdog);
-      if (heard) { $('said').textContent = '“' + heard + '”'; parseAndShow(heard); }
-      else if (!spErr && started) $('said').textContent = 'Didn’t catch that. Tap the mic and try again.';
+      if (heard) { $('said').textContent = '“' + heard + '”'; $('spText').value = heard; parseAndShow(heard); }
+      else if (!spErr) {
+        if (!manualStop && (!started || (IOS && STANDALONE && !gotAudio && Date.now() - startAt < 1000))) srFailed();
+        else if (manualStop) $('said').textContent = 'Tap the mic and say what you ate.';
+        else $('said').textContent = 'Didn’t catch that. Tap the mic to try again, or type below.';
+      }
     };
-    rec.start(); live = true; $('micBig').classList.add('live'); $('micBig').classList.remove('off'); $('said').textContent = 'Listening…';
-    // if the microphone hasn't actually started after a few seconds, iPhone isn't going to start it
-    watchdog = setTimeout(() => { if (!started) { try { rec.abort(); } catch {} live = false; srFailed(); } }, 3500);
+    r.start(); live = true; $('micBig').classList.add('live'); $('said').textContent = 'Listening…';
+    // if the microphone hasn't actually started after a couple seconds, iPhone isn't going to start it
+    watchdog = setTimeout(() => { if (rec !== r || started) return; abortRec(); srFailed(); }, IOS && STANDALONE ? 2200 : 3500);
   } catch { srFailed(); }
 }
-function stopRec() { clearTimeout(silence); if (rec && live) { try { rec.stop(); } catch {} } }
 $('micBig').onclick = () => {
   if (live) return stopRec();
-  if (!SR || srBroken()) return keyboardMode();
-  heard = ''; $('spResults').innerHTML = ''; startRec();
+  if (!SR || srBroken()) return keyboardMode('', true);
+  heard = ''; clearSpeakResults(); startRec();
 };
-$('spRetry').onclick = () => { ls.set('srBroken', 0); $('spRetry').hidden = true; $('spHint').hidden = false; heard = ''; $('spResults').innerHTML = ''; startRec(); };
+$('spRetry').onclick = () => { ls.set('srBroken', 0); $('spRetry').hidden = true; $('spHint').hidden = false; heard = ''; clearSpeakResults(); startRec(); };
 // keyboard dictation: find the foods on their own once you stop talking or typing
-let spT = null;
-$('spText').addEventListener('input', () => { clearTimeout(spT); spT = setTimeout(() => { const t = $('spText').value.trim(); if (t.length > 2) { $('said').textContent = '“' + t + '”'; parseAndShow(t); } }, 1300); });
-$('spParse').onclick = () => { const t = $('spText').value.trim(); if (t) parseAndShow(t); };
+function runSpText(blur) {
+  clearTimeout(spT);
+  const t = $('spText').value.trim();
+  if (!t) { clearSpeakResults(); $('said').textContent = $('micBig').hidden ? 'Tap the box below, then tap the 🎤 on your keyboard (or type) to log.' : 'Tap the mic and say what you ate.'; return; }
+  $('said').textContent = '“' + t + '”';
+  if (blur) $('spText').blur();
+  parseAndShow(t);
+}
+$('spText').addEventListener('compositionstart', () => { spComposing = true; clearTimeout(spT); });
+$('spText').addEventListener('compositionend', () => { spComposing = false; clearTimeout(spT); spT = setTimeout(() => { if ($('spText').value.trim().length > 1) runSpText(false); }, 900); });
+$('spText').addEventListener('input', () => {
+  clearTimeout(spT);
+  const t = $('spText').value.trim();
+  if (!t) { clearSpeakResults(); return; }
+  if (spComposing) return;
+  spT = setTimeout(() => { if ($('spText').value.trim().length > 1) runSpText(false); }, 1400);
+});
+$('spText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runSpText(true); } });
+$('spParse').onclick = () => runSpText(true);
 
 // --- local parser: "two scrambled eggs and a cup of oatmeal" -> foods with amounts
-const NUMW = {a:1,an:1,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,half:.5,quarter:.25,couple:2,few:3,dozen:12,single:1,double:2};
+const NUMW = {a:1,an:1,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90,half:.5,quarter:.25,third:1/3,couple:2,few:3,dozen:12,single:1,double:2};
 const UNITS = [
-  [/^(g|gram|grams)$/, 'g', 1], [/^(kg|kilo|kilos|kilograms?)$/, 'g', 1000], [/^(oz|ounce|ounces)$/, 'g', 28.35], [/^(lb|lbs|pound|pounds)$/, 'g', 453.6],
+  [/^(g|gram|grams)$/, 'g', 1], [/^(kg|kilo|kilos|kilograms?)$/, 'g', 1000], [/^(oz|ounce|ounces)$/, 'oz', 28.35], [/^(lb|lbs|pound|pounds)$/, 'g', 453.6],
   [/^(ml|milliliters?)$/, 'g', 1], [/^(cups?)$/, 'cup'], [/^(tbsp|tablespoons?|tbs)$/, 'tbsp'], [/^(tsp|teaspoons?)$/, 'tsp'],
   [/^(slices?)$/, 'slice'], [/^(pieces?|pcs?)$/, 'piece'], [/^(bowls?)$/, 'cup', 0, 1.5], [/^(cans?)$/, 'can'], [/^(scoops?)$/, 'scoop'],
   [/^(servings?|portions?)$/, 'serving'], [/^(bars?)$/, 'bar'], [/^(handfuls?)$/, 'g', 30], [/^(glass|glasses)$/, 'cup', 0, 1], [/^(mugs?)$/, 'cup', 0, 1.25],
+  [/^(bottles?)$/, 'bottle'], [/^(bags?)$/, 'bag'], [/^(containers?)$/, 'container'], [/^(pouch|pouches)$/, 'pouch'], [/^(pints?)$/, 'cup', 0, 2],
+  [/^(links?)$/, 'link'], [/^(wings?)$/, 'wing'], [/^(thighs?)$/, 'thigh'], [/^(drumsticks?)$/, 'drumstick'], [/^(cloves?)$/, 'clove'],
   [/^(fillets?)$/, 'fillet'], [/^(patty|patties)$/, 'patty'], [/^(strips?)$/, 'slice'], [/^(sticks?)$/, 'stick'], [/^(breasts?)$/, 'breast'], [/^(packets?|packs?)$/, 'packet']];
+const UNIT_RE = {
+  tbsp: /\b(tbsp|tablespoon)/i, tsp: /\b(tsp|teaspoon)/i, cup: /\bcups?\b/i, slice: /\bslices?\b/i,
+  piece: /\bpieces?\b/i, can: /\bcans?\b/i, bottle: /\bbottles?\b/i, container: /\bcontainers?\b/i,
+  bag: /\bbags?\b/i, pouch: /\bpouch/i, bar: /\bbars?\b/i, scoop: /\bscoops?\b/i,
+  fillet: /\bfillets?\b/i, patty: /\bpatt(y|ies)\b/i, stick: /\bsticks?\b/i, breast: /\bbreasts?\b/i,
+  packet: /\bpackets?\b/i, link: /\blinks?\b/i, wing: /\bwings?\b/i, thigh: /\bthighs?\b/i,
+  drumstick: /\bdrumsticks?\b/i, clove: /\bcloves?\b/i, serving: /\bservings?\b/i,
+};
 const SIZES = /^(small|medium|large|extra|jumbo|regular|big)$/;
-const FALLBACK_G = {cup: 200, tbsp: 15, tsp: 5, slice: 30, piece: 40, can: 340, scoop: 30, serving: 100, bar: 45, fillet: 140, patty: 110, stick: 10, breast: 170, packet: 30};
+const FALLBACK_G = {cup: 200, tbsp: 15, tsp: 5, slice: 30, piece: 40, can: 340, bottle: 355, container: 170, bag: 30, pouch: 85, scoop: 30, serving: 100, bar: 45, fillet: 140, patty: 110, stick: 10, breast: 170, packet: 30, link: 35, wing: 35, thigh: 115, drumstick: 95, clove: 3};
 const PROTECT = ['mac and cheese','macaroni and cheese','peanut butter and jelly','salt and pepper','sweet and sour','rice and beans','fish and chips','half and half','bacon egg and cheese','bacon, egg and cheese','ham and cheese','chips and salsa','biscuits and gravy','pork and beans','spaghetti and meatballs','chicken and rice','franks and beans','cookies and cream','beans and rice'];
+function normSpoken(s) {
+  const numVal = w => /^\d+(\.\d+)?$/.test(w) ? +w : (NUMW[w] ?? null);
+  // spoken percent milk: "two percent milk" -> "2% milk"
+  s = s.replace(/\b(one|two|1|2)\s+percent\b/g, (_, n) => (n === 'one' || n === '1' ? '1%' : '2%'));
+  s = s.replace(/\bfluid\s+ounces?\b|\bfl\.?\s*oz\b/g, 'oz');
+  // compound spoken numbers: "two hundred fifty" -> "250", "twenty five" -> "25"
+  s = s.replace(/\b(a|an|one|two|three|four|five|six|seven|eight|nine)\s+hundred(?:\s+(?:and\s+)?(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))?(?:\s+(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))?\b/g,
+    (_, h, tens, ones) => String((NUMW[h] || 1) * 100 + (tens ? NUMW[tens] : 0) + (ones ? NUMW[ones] : 0)));
+  s = s.replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/g,
+    (_, tens, ones) => String(NUMW[tens] + NUMW[ones]));
+  // "a cup and a half of pasta" -> "1.5 cup of pasta" (must run before splitting on "and")
+  const uWords = 'cups?|tablespoons?|tbsp|teaspoons?|tsp|ounces?|oz|pounds?|lbs?|slices?|pieces?|bowls?|cans?|glasses?|mugs?|scoops?|bars?|bottles?';
+  s = s.replace(new RegExp(`\\b(a|an|one|two|three|four|\\d+)\\s+(${uWords})\\s+and\\s+(?:a|one)\\s+(half|quarter|third)\\b`, 'g'),
+    (_, n, u, fr) => `${(numVal(n) || 1) + NUMW[fr]} ${u}`);
+  // "one and a half", "2 and a quarter", "two and three quarters"
+  s = s.replace(/\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+and\s+(?:a|one)\s+(half|quarter|third)\b/g,
+    (_, n, fr) => String((numVal(n) || 1) + NUMW[fr]));
+  s = s.replace(/\b(one|two|three|four|five|\d+)\s+and\s+three\s+quarters?\b/g,
+    (_, n) => String((numVal(n) || 1) + 0.75));
+  s = s.replace(/\bthree\s+quarters?\b/g, '0.75');
+  s = s.replace(/\btwo\s+thirds?\b/g, '0.67');
+  return s;
+}
 function splitFoods(t) {
-  let s = ' ' + t.toLowerCase().replace(/[“”"]/g, '') + ' ';
+  let s = ' ' + t.toLowerCase().replace(/[“”"?!]/g, ' ') + ' ';
   let meal = null;
   const mm = s.match(/\bfor (breakfast|lunch|dinner|a snack|snack)\b/); if (mm) meal = mm[1].includes('snack') ? 'Snacks' : mm[1][0].toUpperCase() + mm[1].slice(1);
   s = s.replace(/\b(for (breakfast|lunch|dinner|a snack|snack)|this morning|tonight|today|earlier|i (just )?(had|ate)|i've had|we had|then|also|like|about|around|approximately|roughly|maybe|um+|uh+)\b/g, ' ');
   PROTECT.forEach(p => { s = s.replace(new RegExp('\\b' + p.replace(/,/g, ',?') + '\\b', 'g'), p.replace(/,/g, '').replace(/ and /g, ' & ')); });
-  return {meal, parts: s.split(/,|;|\.|\band\b|\bplus\b|\bwith\b|\balong with\b|\btopped with\b|\n/).map(x => x.replace(/&/g, 'and').trim()).filter(x => x && !/^(and|with|a|an|some)$/.test(x))};
+  s = normSpoken(s);
+  return {meal, parts: s.split(/,|;|\.(?=\s|$)|\band\b|\bplus\b|\bwith\b|\balong with\b|\btopped with\b|\n/)
+    .map(x => x.replace(/&/g, 'and').replace(/\s+/g, ' ').trim())
+    .filter(x => x && !/^(and|with|a|an|some|\d+(?:\.\d+)?|one|two|three|four|five)$/.test(x))};
 }
 function parsePart(txt) {
-  const w = txt.split(/\s+/).filter(Boolean); let amt = null, unit = null, uMult = 1, gramsPer = 0, size = null;
+  const w = txt.split(/\s+/).filter(Boolean); let amt = null, amtWord = null, unit = null, uMult = 1, gramsPer = 0, size = null;
   let i = 0;
-  const num = s => { if (/^\d+(\.\d+)?$/.test(s)) return +s; if (/^\d+\/\d+$/.test(s)) { const [a, b] = s.split('/'); return a / b; } if (/^\d+(\.\d+)?(g|oz|lb|ml)$/.test(s)) return null; return NUMW[s] ?? null; };
-  // leading amount like "2", "1 1/2", "a half", "two"
+  const gluedRe = /^(\d+(?:\.\d+)?)(g|grams?|kg|oz|ounces?|lbs?|ml|cups?|tbsp|tsp)$/;
+  const num = s => { if (/^\d+(\.\d+)?$/.test(s)) return +s; if (/^\d+\/\d+$/.test(s)) { const [a, b] = s.split('/'); return b > 0 ? a / b : null; } if (gluedRe.test(s)) return null; return NUMW[s] ?? null; };
+  // leading amount like "2", "1 1/2", "a half", "half a", "two"
   for (; i < w.length && i < 3; i++) {
     const n = num(w[i]);
     if (n == null) { if (w[i] === 'of' && amt != null) continue; break; }
-    amt = amt == null ? n : (n < 1 ? amt + n : amt * n);
+    if (amt == null) { amt = n; amtWord = w[i]; }
+    else if (n < 1) amt = (amtWord === 'a' || amtWord === 'an') ? n : amt + n;
+    else amt = (w[i] === 'a' || w[i] === 'an') ? amt : amt * n;
+    if (w[i] !== 'a' && w[i] !== 'an') amtWord = w[i];
   }
-  if (w[i] === 'and' && w[i + 1] && /^(a|one)$/.test(w[i + 1]) && w[i + 2] === 'half') { amt = (amt || 1) + .5; i += 3; }
-  const glued = w[i] && w[i].match(/^(\d+(?:\.\d+)?)(g|oz|lb|ml)$/); if (glued) { amt = +glued[1]; w[i] = glued[2]; }
+  const glued = w[i] && w[i].match(gluedRe); if (glued) { amt = +glued[1]; w[i] = glued[2]; }
   if (w[i] && SIZES.test(w[i])) { size = w[i]; i++; }
   if (w[i]) for (const [re, u, g, mult] of UNITS) if (re.test(w[i])) { unit = u; gramsPer = g || 0; uMult = mult || 1; i++; break; }
   if (w[i] === 'of') i++;
@@ -687,10 +782,11 @@ function parsePart(txt) {
 function defaultUnit(food) {
   if (food.per === 'item') return [0, 1];
   const U = food.units, kc = food.v[0] || 0, names = tokz(food.name.split(',')[0]).map(sing);
+  const onlyMetric = U.every(u => u[0] === 'g' || u[0] === 'oz');
   const target = kc > 650 ? 60 : 200; // butter, oil, mayo: a pat or spoon, not a cup
   let best = -1, bs = Infinity;
   U.forEach((u, i) => {
-    if (!u[1] || u[0] === 'g') return;
+    if (!u[1] || u[0] === 'g' || (onlyMetric && u[0] === 'oz')) return;
     const k = kc * u[1] / 100, ut = tokz(u[0].split('(')[0]).map(sing).filter(w => !/^\d/.test(w));
     let sc = Math.abs(Math.log(Math.max(k, 5) / target));
     if (ut.length && ut.every(w => names.includes(w) || /^(each|whole|any|size|nfs)$/.test(w))) sc -= 1; // "1 banana", "1 McDonald's Big Mac"
@@ -707,6 +803,7 @@ function chooseUnit(food, p) {
   if (food.per === 'item') return [0, p.amt];
   const gi = U.findIndex(u => u[0] === 'g');
   if (p.unit === 'g') return [gi, p.amt * p.gramsPer];
+  if (p.unit === 'oz') { const oi = U.findIndex(u => u[0] === 'oz'); return oi >= 0 ? [oi, p.amt] : [gi, p.amt * 28.35]; }
   const has = re => U.findIndex(u => re.test(u[0]));
   if (p.unit) {
     // of the portions named like the unit, take the plain one ("slice", not "slice, crust not eaten")
@@ -714,10 +811,10 @@ function chooseUnit(food, p) {
       if (!u[1] || !re.test(u[0])) return;
       let sc = u[0].length / 10;
       if (/not eaten|without|crust|thin|mini|small|large|thick|extra|snack|cocktail|party|half/i.test(u[0])) sc += 100;
-      if (/\b(medium|regular)\b/i.test(u[0])) sc -= 50;
+      if (/\b(medium|regular|standard)\b/i.test(u[0])) sc -= 50;
       if (sc < bs) { bs = sc; b = i; } }); return b; };
-    const ix0 = plain(new RegExp('\\b' + p.unit, 'i'));
-    let ix = ix0;
+    const uRe = UNIT_RE[p.unit] || new RegExp('\\b' + p.unit, 'i');
+    let ix = plain(uRe);
     if (ix < 0 && p.unit === 'slice') ix = has(/^piece\b/i);
     if (ix >= 0) return [ix, p.amt * p.uMult];
     return [gi, p.amt * p.uMult * (FALLBACK_G[p.unit] || 100)];
@@ -742,6 +839,10 @@ function parseAndShow(text) {
   spItems = parts.map(part => {
     const p = parsePart(part);
     let hits = search(p.words, 'all', 6);
+    if (p.unit === 'can') {
+      const ch = search('canned ' + p.words, 'all', 6);
+      if (ch.length && (!hits.length || !getFood(hits[0].id).units.some(u => /\bcan\b/i.test(u[0])))) hits = ch;
+    }
     if (p.size) { const h2 = search(p.size + ' ' + p.words, 'all', 6); if (h2.length && (!hits.length || h2[0].sc > hits[0].sc)) { hits = h2; p.words = p.size + ' ' + p.words; p.size = null; } }
     // nothing matched: drop the word that blocks a match (e.g. "toast with butter" -> "toast")
     for (let tries = 0; !hits.length && tries < 2; tries++) {
@@ -790,21 +891,23 @@ $('spLog').onclick = () => {
 let pkIdx = -1, pkMode = 'speak';
 function openPick(i) {
   pkIdx = i; pkMode = 'speak'; const it = spItems[i];
-  $('pkTitle').textContent = 'Choose the right food'; $('pkQ').inputMode = 'search'; $('pkQ').value = it.p.words; renderPick(); show('shPick');
+  $('pkTitle').textContent = 'Choose the right food'; $('pkQ').placeholder = 'Search foods'; $('pkQ').inputMode = 'search'; $('pkQ').value = it.p.words; renderPick(); show('shPick');
 }
 function renderPick() {
   if (pkMode === 'code') return;
   const ids = search($('pkQ').value, 'all', 30).map(x => x.id);
   $('pkList').innerHTML = ids.map(id => foodRow(getFood(id))).join('') || '<p class="hint">No matches.</p>';
 }
+async function submitBarcode() {
+  const code = $('pkQ').value.replace(/\D/g, ''); if (code.length < 8) return toast('Enter the full barcode number');
+  $('pkList').innerHTML = '<p class="hint">Looking it up…</p>';
+  let food = null; try { food = await lookupCode(code); } catch { $('pkList').innerHTML = '<button class="btn" id="pkGo">Look it up</button>'; return toast('You’re offline.'); }
+  hide('shPick'); if (food) openFood(food); else openCustom({code});
+}
 $('pkQ').oninput = () => { clearTimeout(srT); srT = setTimeout(renderPick, 120); };
+$('pkQ').addEventListener('keydown', e => { if (e.key === 'Enter' && pkMode === 'code') { e.preventDefault(); submitBarcode(); } });
 $('pkList').onclick = async e => {
-  if (e.target.id === 'pkGo') {
-    const code = $('pkQ').value.replace(/\D/g, ''); if (code.length < 8) return toast('Enter the full barcode number');
-    $('pkList').innerHTML = '<p class="hint">Looking it up…</p>';
-    let food = null; try { food = await lookupCode(code); } catch { return toast('You’re offline.'); }
-    hide('shPick'); if (food) openFood(food); else openCustom({code}); return;
-  }
+  if (e.target.id === 'pkGo') return submitBarcode();
   const b = e.target.closest('[data-fid]'); if (!b) return;
   const it = spItems[pkIdx], food = getFood(b.dataset.fid); it.food = food; [it.ui, it.amt] = chooseUnit(food, it.p);
   hide('shPick'); renderSpeak();
@@ -843,15 +946,20 @@ const MEALLBL = {breakfast: 'Breakfast', main: 'Main', side: 'Side or starter', 
 const art = (r, size = 'small') => `<div class="rart" style="background:${MEALCOL[r.meal] || '#ff8c69'}">${r.img ? `<img loading="lazy" src="${esc(r.img)}/${size}" alt="" onerror="this.remove()">` : ''}</div>`;
 const serves = r => `serves ${r.est ? 'about ' : ''}${r.servings}`;
 const TAGLBL = {'high-protein':'High protein','low-carb':'Low carb','under-400':'Under 400 kcal','low-sodium':'Low sodium','high-fiber':'High fiber','heart-healthy':'Heart healthy','vegan':'Vegan','vegetarian':'Vegetarian','gluten-free':'Gluten free','dairy-free':'Dairy free'};
+const nutrCache = new Map();
 function recipeNutr(r) {
-  const sw = S.rswaps[r.id] || {}, tot = Object.fromEntries(NUT.map(k => [k, 0]));
+  const sw = S.rswaps[r.id] || {}, ck = r.id + '|' + JSON.stringify(sw);
+  if (nutrCache.has(ck)) return nutrCache.get(ck);
+  const tot = Object.fromEntries(NUT.map(k => [k, 0]));
   r.ing.forEach((ing, i) => {
     let fi = ing.f, g = ing.g;
     if (sw[i] != null && SWAPS[ing.cat]?.[sw[i]]) { const s = SWAPS[ing.cat][sw[i]]; fi = s.f; g = ing.g * s.r; }
     const row = BANK[fi]; if (!row) return; // tiny amounts that aren't counted
     NUT.forEach((k, j) => tot[k] += (row[3 + j] || 0) * g / 100);
   });
-  return Object.fromEntries(NUT.map(k => [k, tot[k] / r.servings]));
+  const res = Object.fromEntries(NUT.map(k => [k, tot[k] / r.servings]));
+  nutrCache.set(ck, res);
+  return res;
 }
 function conflicts(r) {
   const a = avoidSet(), sw = S.rswaps[r.id] || {};
@@ -969,7 +1077,7 @@ $('rcFit').onclick = () => { const n = recipeNutr(rc), t = fitTarget(); if (t <=
 $('rcMeal').onchange = () => renderRecipe();
 $('rcFav').onclick = () => toggleFav(rc.id);
 $('rcLog').onclick = () => {
-  const n = recipeNutr(rc), p = rcPort, m = {}; MK.forEach(k => m[k] = r1(n[k] * p));
+  const n = recipeNutr(rc), p = rcPort;
   const food = {id: 'c_r_' + rc.id, name: rc.name, src: 'custom', per: 'item', v: NUT.map(k => n[k]), units: [['serving', null]]};
   const e = makeEntry(food, p, 0, $('rcMeal').value); e.recipe = rc.id; e.fid = null; e.snap = {v: food.v, per: 'item', units: food.units, name: rc.name};
   addEntries([e], `Added ${rc.name} to ${$('rcMeal').value}`); hideAll();
@@ -988,10 +1096,29 @@ function setTab(t) {
 $('rTabs').onclick = e => { const b = e.target.closest('[data-rt]'); if (b) setTab(b.dataset.rt); };
 const wkBadge = () => { $('wkCount').textContent = S.week.length || ''; };
 function toggleWeek(id) {
-  if (inWeek(id)) S.week = S.week.filter(w => w.id !== id);
-  else { const r = RECIPES.find(x => x.id === id); if (!r) return; S.week.push({id, sv: r.servings}); S.made = [...S.made.filter(m => m.id !== id), {id, at: Date.now()}].slice(-300); save('made'); }
+  const oldW = [...S.week], oldM = [...S.made], oldG = JSON.parse(JSON.stringify(S.groc));
+  const wasIn = !!inWeek(id);
+  if (wasIn) S.week = S.week.filter(w => w.id !== id);
+  else {
+    const r = RECIPES.find(x => x.id === id); if (!r) return;
+    S.week.push({id, sv: r.servings});
+    S.made = [...S.made.filter(m => m.id !== id), {id, at: Date.now()}].slice(-300);
+    // bring back any previously cleared grocery items that this newly added recipe needs
+    const sw = S.rswaps[r.id] || {};
+    r.ing.forEach((ing, i) => {
+      const s = sw[i] != null ? SWAPS[ing.cat]?.[sw[i]] : null;
+      const f = s ? s.f : ing.f, name = s ? s.label : (ing.n || ing.t);
+      const gk = f == null ? 'n:' + name.toLowerCase() : 'f' + f;
+      delete S.groc.gone[gk];
+    });
+    save('made', 'groc');
+  }
   save('week'); wkBadge();
-  toast(inWeek(id) ? 'Added to this week. Its ingredients are on your grocery list.' : 'Removed from this week');
+  toast(wasIn ? 'Removed from this week' : 'Added to this week. Its ingredients are on your grocery list.', () => {
+    S.week = oldW; S.made = oldM; S.groc = oldG; save('week', 'made', 'groc'); wkBadge();
+    if (rc?.id === id) updWkBox();
+    if (page === 'recipes') setTab(rTab);
+  });
 }
 
 // store aisles from the USDA food category
@@ -1078,11 +1205,11 @@ function groceries() {
       items.set(key, it);
     });
   }
-  return [...items.values()].filter(it => !S.groc.gone[it.key] && !(it.f != null && BANK[it.f] && /^(Water|Salt, table)$/.test(BANK[it.f][0]) && false)).map(it => {
+  return [...items.values()].filter(it => !S.groc.gone[it.key]).map(it => {
     const row = it.f != null ? BANK[it.f] : null;
     const name = cap(Object.entries(it.names).sort((a, b) => b[1] - a[1])[0][0]);
     return {...it, name, aisle: row ? aisleOf(row) : 'Spices & seasonings', amt: row ? amountText(it.f, it.g, name) : ''};
-  }).filter(it => !(it.f != null && BANK[it.f][0] === 'Water, tap'));
+  }).filter(it => !(it.f != null && /^Water, (tap|municipal)/i.test(BANK[it.f][0])));
 }
 function renderWeekPlan() {
   wkBadge();
@@ -1251,7 +1378,9 @@ $('saveSet').onclick = () => {
   if (+$('gNa').value) S.plan.micro.na.v = +$('gNa').value;
   if (+$('gFib').value) S.plan.micro.fib.v = +$('gFib').value;
   S.plan.micro.sfat.v = r0(S.goals.kcal * (S.plan.sfatPct || 10) / 100 / 9);
-  if (!S.plan.notes.length) S.plan = {...S.plan, notes: [{t: `${S.goals.kcal} kcal, protein ${S.goals.p} g, carbs ${S.goals.c} g, fat ${S.goals.f} g.`, why: 'Set by you.'}]};
+  const customNote = {custom: 1, t: `${S.goals.kcal.toLocaleString()} kcal, protein ${S.goals.p} g, carbs ${S.goals.c} g, fat ${S.goals.f} g.`, why: 'Custom targets saved in Settings.'};
+  const restNotes = (S.plan.notes || []).filter(n => !n.custom);
+  S.plan = {...S.plan, notes: [customNote, ...restNotes]};
   save('goals', 'plan'); renderAll(); hide('shSettings'); toast('Targets saved');
 };
 $('avoidSet').onchange = () => { S.avoid = [...document.querySelectorAll('[data-av]:checked')].map(c => c.dataset.av); save('avoid'); renderAll(); };
@@ -1263,7 +1392,7 @@ $('expBtn').onclick = async () => {
 };
 $('impBtn').onclick = () => { $('impText').hidden = false; $('impGo').hidden = false; $('impText').value = ''; $('impText').focus(); };
 $('impGo').onclick = () => {
-  try { const d = JSON.parse($('impText').value); if (d.app !== 'bite') throw 0; Object.keys(S).forEach(k => { if (k in d) S[k] = d[k]; }); save(); renderAll(); hide('shSettings'); toast('Backup restored'); }
+  try { const d = JSON.parse($('impText').value); if (d.app !== 'bite') throw 0; Object.keys(S).forEach(k => { if (k in d) S[k] = d[k]; }); nutrCache.clear(); save(); renderAll(); hide('shSettings'); toast('Backup restored'); }
   catch { toast('That doesn’t look like a Bite backup.'); }
 };
 
@@ -1435,6 +1564,11 @@ $('meals').onclick = e => {
   if (b.dataset.del) { const x = S.entries.find(z => z.id === b.dataset.del); S.entries = S.entries.filter(z => z.id !== b.dataset.del); save('entries'); renderToday(); toast('Removed ' + x.name, () => { S.entries.push(x); save('entries'); renderToday(); }); }
   if (b.dataset.ed) openEdit(b.dataset.ed);
 };
+$('week').onclick = e => {
+  const b = e.target.closest('[data-day]'); if (!b) return;
+  const [y, m, d] = b.dataset.day.split('-').map(Number);
+  day = new Date(y, m - 1, d); renderToday();
+};
 $('water').onclick = e => { const b = e.target.closest('[data-w]'); if (!b) return; const k = key(day), i = +b.dataset.w, cur = S.water[k] || 0; S.water[k] = i < cur && i === cur - 1 ? i : i + 1; save('water'); renderToday(); };
 $('recent').onclick = e => {
   const b = e.target.closest('[data-re]'); if (!b) return; const src = recentItems[+b.dataset.re];
@@ -1450,7 +1584,15 @@ $('alerts').onclick = e => {
 };
 function renderAll() { if (!BANK.length) return; renderToday(); wkBadge(); if (page === 'recipes') setTab(rTab); }
 // refresh "today" when the app comes back after midnight
-document.addEventListener('visibilitychange', () => { if (!document.hidden && BANK.length) renderAll(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !BANK.length) return;
+  const nowDay = today();
+  if (nowDay !== lastToday) {
+    if (key(day) === lastToday) day = new Date();
+    lastToday = nowDay;
+  }
+  renderAll();
+});
 
 // offline support
 $('appVer').textContent = APP_VERSION;
