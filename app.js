@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '7';
+const APP_VERSION = '8';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -941,9 +941,35 @@ $('edSave').onclick = () => {
 
 // ---------------------------------------------------------------- recipes
 let rMeal = 'all', rTag = null, rc = null, rcPort = 1;
-const MEALCOL = {breakfast: '#ffd23f', main: '#ff8c69', side: '#7bd389', dessert: '#c7a0ff'};
+const MEALCOL = {
+  breakfast: 'linear-gradient(135deg,#ffe27a,#ffb84d)',
+  main: 'linear-gradient(135deg,#ff9e7d,#ff6b4a)',
+  side: 'linear-gradient(135deg,#9ae6a8,#5ec47c)',
+  dessert: 'linear-gradient(135deg,#dbb8ff,#b682ff)',
+  Seafood: 'linear-gradient(135deg,#7de2e6,#49b6cc)',
+  Salad: 'linear-gradient(135deg,#a3e681,#65c15f)',
+  Soup: 'linear-gradient(135deg,#ffba7a,#f27f50)',
+  Pasta: 'linear-gradient(135deg,#ffd080,#ff8959)',
+  Vegan: 'linear-gradient(135deg,#9de09d,#5cb874)',
+  Vegetarian: 'linear-gradient(135deg,#b4e380,#7ac255)',
+};
+const RICON = {
+  breakfast: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+  Seafood: '<path d="M2 12s4-6 11-6c4 0 7 3 9 6-2 3-5 6-9 6-7 0-11-6-11-6Z"/><path d="M2 12 1 8m1 4-1 4"/><circle cx="16.5" cy="11" r=".8" fill="currentColor"/>',
+  Soup: '<path d="M4 12h16a7 7 0 0 1-14 0Z"/><path d="M7 19h10M9 8c0-1.5 1-2 1-3.5M14 8c0-1.5 1-2 1-3.5"/>',
+  Salad: '<path d="M12 20c5 0 8-4 8-10H4c0 6 3 10 8 10Z"/><path d="M8 10c0-3 2-5 4-6 2 1 4 3 4 6"/><path d="M12 4v6"/>',
+  Pasta: '<path d="M4 13h16a7 7 0 0 1-14 0Z"/><path d="M7 5v8M10 5v8M13 5v8M17 5c1 2 1 6 0 8"/>',
+  dessert: '<path d="M12 4c2 0 3 1.5 3 3H9c0-1.5 1-3 3-3Z"/><path d="M5 11h14l-1.5 8h-11L5 11Z"/><path d="M4 11c0-2 2-4 8-4s8 2 8 4"/>',
+  side: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
+  main: '<path d="M4 15h16M5 15a7 7 0 0 1 14 0M12 6v2M9 19h6"/>',
+};
+const rIcon = r => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${RICON[r.cat] || RICON[r.meal] || RICON.main}</svg>`;
 const MEALLBL = {breakfast: 'Breakfast', main: 'Main', side: 'Side or starter', dessert: 'Dessert'};
-const art = (r, size = 'small') => `<div class="rart" style="background:${MEALCOL[r.meal] || '#ff8c69'}">${r.img ? `<img loading="lazy" src="${esc(r.img)}/${size}" alt="" onerror="this.remove()">` : ''}</div>`;
+const art = (r, size = 'small') => {
+  const bg = MEALCOL[r.cat] || MEALCOL[r.meal] || MEALCOL.main;
+  const src = r.img ? (r.img.includes('themealdb.com') ? `${r.img}/${size}` : r.img) : '';
+  return `<div class="rart" style="background:${bg}">${rIcon(r)}${src ? `<img loading="lazy" src="${esc(src)}" alt="" onerror="this.remove()">` : ''}</div>`;
+};
 const serves = r => `serves ${r.est ? 'about ' : ''}${r.servings}`;
 const TAGLBL = {'high-protein':'High protein','low-carb':'Low carb','under-400':'Under 400 kcal','low-sodium':'Low sodium','high-fiber':'High fiber','heart-healthy':'Heart healthy','vegan':'Vegan','vegetarian':'Vegetarian','gluten-free':'Gluten free','dairy-free':'Dairy free'};
 const nutrCache = new Map();
@@ -1031,6 +1057,7 @@ function openRecipe(id, meal) {
   $('rcName').textContent = rc.name; $('rcFav').textContent = S.favs.includes(rc.id) ? '♥' : '♡';
   $('rcMeta').textContent = [rc.area, MEALLBL[rc.meal], `${serves(rc)}${rc.est ? ' (estimated)' : ''}`].filter(Boolean).join(' · ');
   $('rcImg').hidden = !rc.img; if (rc.img) { $('rcImg').src = rc.img; $('rcImg').alt = rc.name; }
+  $('rcNote').textContent = (rc.img || rc.src) ? 'Recipe and photo from TheMealDB. Nutrition is calculated by Bite from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.' : 'Original Bite recipe. Nutrition is calculated from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.';
   $('rcLinks').innerHTML = [rc.src && `<a href="${esc(rc.src)}" target="_blank" rel="noopener">Original recipe ↗</a>`, rc.yt && `<a href="${esc(rc.yt)}" target="_blank" rel="noopener">Watch the video ↗</a>`].filter(Boolean).join('');
   $('rcTags').innerHTML = [...rc.tags, ...rc.diets.filter(d => ['vegan','vegetarian','gluten-free','dairy-free'].includes(d))].map(t => `<span>${TAGLBL[t] || t}</span>`).join('');
   $('rcSteps').innerHTML = rc.steps.map(s => `<li>${esc(s)}</li>`).join('');
