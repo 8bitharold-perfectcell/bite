@@ -215,15 +215,21 @@
 </div>
 
 <!-- speak -->
-<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="spTitle" id="shSpeak">
+<div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="spTitle" id="shSpeak">
   <div class="wrap">
     <div class="grab"></div>
     <div class="shtop"><h2 id="spTitle">Say what you ate</h2><button class="x" data-close aria-label="Close">×</button></div>
     <button class="micbig" id="micBig" aria-label="Start or stop listening"><span class="pulse"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-    <p class="said" id="said" aria-live="polite">Listening…</p>
-    <p class="hint" id="spHint">Try: “two scrambled eggs, a slice of whole wheat toast and a medium banana”</p>
-    <button class="link" id="spRetry" hidden>Try voice again</button>
-    <details class="micro" id="spTypeBox"><summary>Type or use keyboard dictation</summary><textarea id="spText" enterkeyhint="search" placeholder="2 eggs, 1 cup oatmeal, a banana"></textarea><button class="btn ghost" id="spParse">Find these foods</button></details>
+    <p class="said" id="said" aria-live="polite">Tap the box below, then tap the 🎤 on your keyboard.</p>
+    <div class="spbox" id="spTypeBox">
+      <textarea id="spText" rows="3" enterkeyhint="search" autocorrect="on" autocapitalize="sentences" spellcheck="true" placeholder="Example: 2 scrambled eggs, a slice of whole wheat toast, and a medium banana"></textarea>
+      <div class="spacts">
+        <button class="btn" id="spParse">Find foods</button>
+        <button class="btn ghost" id="spClear" hidden>Clear</button>
+      </div>
+    </div>
+    <p class="hint" id="spHint">Speak or type multiple foods at once — amounts like “1.5 cups”, “8 oz”, or “two eggs” work automatically.</p>
+    <button class="link" id="spRetry" hidden>Try live mic instead</button>
     <div id="spResults"></div>
     <label for="spMeal" id="spMealL" hidden>Meal</label>
     <select id="spMeal" hidden><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
