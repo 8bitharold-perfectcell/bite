@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '10';
+const APP_VERSION = '11';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -241,10 +241,11 @@ function needTags() {
   if (a.has('dairy') && a.has('egg') && a.has('meat')) t.push('vegan');
   if (a.has('shellfish')) t.push('shellfish-free');
   const c = conds(), d = S.profile?.diet;
-  if (c.includes('t2d') || c.includes('pcos') || d === 'keto' || d === 'lowcarb') t.push('low-carb');
-  if (c.includes('htn') || c.includes('ckd') || c.includes('dial')) t.push('low-sodium');
-  if (c.includes('chol')) t.push('heart', 'low-fat');
-  if (S.profile?.goal === 'lose') t.push('low-fat', 'high-protein');
+  if (c.includes('t2d') || c.includes('pcos') || c.includes('masld') || d === 'keto' || d === 'lowcarb') t.push('low-carb');
+  if (c.includes('htn') || c.includes('ckd') || c.includes('dial') || c.includes('chol') || c.includes('osteo')) t.push('low-sodium');
+  if (c.includes('chol') || c.includes('masld') || c.includes('htn')) t.push('heart', 'low-fat');
+  if (S.profile?.goal === 'lose' || c.includes('t2d') || c.includes('pcos') || c.includes('osteo')) t.push('high-protein');
+  if (S.profile?.goal === 'lose') t.push('low-fat');
   if (S.profile?.goal === 'gain') t.push('high-protein');
   t.push('fiber');
   return [...new Set(t)];
@@ -1135,9 +1136,12 @@ function goalScore(r) {
   s -= Math.abs(n.kcal - budget) / budget * 3;
   if (goal === 'lose' && n.kcal <= budget) { s += 1.5; why.push('fits your calorie budget'); }
   if (goal === 'gain' && n.kcal >= budget * .9) s += 1;
-  if (c.includes('t2d') || c.includes('pcos') || d === 'keto' || d === 'lowcarb') { const net = n.c - n.fib; s -= Math.max(0, net - (d === 'keto' ? 10 : 35)) / 8; if (net <= 25) why.push('low carb'); }
-  const na = micro().na.v; if (c.includes('htn') || c.includes('ckd') || c.includes('dial')) { s -= Math.max(0, n.na - na / 3) / 150; if (n.na <= na / 4) why.push('low sodium'); }
-  if (c.includes('chol')) { if (r.tags.includes('heart-healthy')) { s += 2; why.push('heart healthy'); } else s -= n.sfat / 3; }
+  if (c.includes('t2d') || c.includes('pcos') || c.includes('masld') || d === 'keto' || d === 'lowcarb') {
+    const net = n.c - n.fib, lim = d === 'keto' ? 10 : (c.includes('t2d') || d === 'lowcarb') ? 25 : 30;
+    s -= Math.max(0, net - lim) / 7; if (net <= 25) why.push('low carb');
+  }
+  const na = micro().na.v; if (c.includes('htn') || c.includes('ckd') || c.includes('dial') || c.includes('chol') || c.includes('osteo')) { s -= Math.max(0, n.na - na / 3) / 150; if (n.na <= na / 4) why.push('low sodium'); }
+  if (c.includes('chol') || c.includes('masld')) { if (r.tags.includes('heart-healthy')) { s += 2; why.push('heart healthy'); } else s -= n.sfat / 3; }
   if (prio().includes('fib') && n.fib >= 8) { s += 1; why.push('high fiber'); }
   const cf = conflicts(r).length; s -= cf * 4;
   return {s, why, n, cf};
@@ -1617,28 +1621,65 @@ function computePlan(p) {
   if (bf) { kcal += 330; notes.push({t: '+330 kcal for breastfeeding.', why: 'Standard lactation guidance.'}); }
   const floor = Math.max(m ? 1500 : 1200, bmr);
   if (kcal < floor) { kcal = floor; warn.push(`Calories are held at ${(Math.round(floor / 10) * 10).toLocaleString()} kcal${floor > (m ? 1500 : 1200) ? ', your resting burn,' : ''} so you don't under-eat. To lose faster, add activity rather than eating less, or work with your doctor.`); }
-  if (C('masld') && p.goal !== 'lose' && bmi >= 25) notes.push({t: 'Losing 7–10% of body weight is the main treatment for fatty liver. Think about choosing "Lose fat".', why: 'Liver association guidance.'});
+  if (C('masld') && p.goal !== 'lose' && bmi >= 25) notes.push({t: 'Losing 7–10% of body weight is the primary treatment for fatty liver. Consider choosing "Lose fat".', why: 'AASLD guidance (even 3–5% lowers liver fat; 7–10% resolves inflammation).'});
+  if (C('masld') && p.alc >= 1) warn.push('With fatty liver disease, minimize or avoid alcohol — it accelerates liver fat buildup and inflammation.');
   kcal = Math.round(kcal / 10) * 10;
   notes.unshift({t: `${kcal.toLocaleString()} kcal a day: ${r0(tdee).toLocaleString()} to maintain${adj ? `, ${adj < 0 ? 'minus' : 'plus'} ${Math.abs(r0(adj))} for your goal` : ''}.`, why: `Resting burn ${r0(bmr)} kcal (${how}) × activity ${pal.toFixed(2)}.`});
   const refKg = bmi > 30 ? 25 * hM * hM + .25 * (p.kg - 25 * hM * hM) : p.kg;
   const lifts = p.extype !== 'cardio' && p.ex > 0;
   let ppk = p.goal === 'lose' ? (lifts ? 2.0 : 1.6) : p.goal === 'gain' ? 1.8 : (p.ex > 0 ? (lifts ? 1.6 : 1.3) : 1.0);
-  if (a >= 65) ppk = Math.max(ppk, 1.2); if (C('pcos')) ppk = Math.max(ppk, 1.6); if (C('osteo')) ppk = Math.max(ppk, 1.2);
+  if (a >= 65) ppk = Math.max(ppk, 1.2);
+  if (C('t2d')) ppk = Math.max(ppk, 1.4);
+  if (C('masld')) ppk = Math.max(ppk, 1.3);
+  if (C('pcos')) ppk = Math.max(ppk, 1.6);
+  if (C('osteo')) ppk = Math.max(ppk, 1.2);
+  if (C('gout') && !C('dial')) ppk = Math.min(ppk, 1.6);
   let pg = ppk * refKg; if (preg && p.preg !== 't1') pg += 25; if (bf) pg += 25;
-  if (C('ckd')) { pg = .7 * refKg; notes.push({t: `Protein set to ${r0(pg)} g (about 0.7 g per kg).`, why: 'Lower protein helps protect kidney function in CKD (KDOQI guidance suggests 0.55–0.8 g/kg). Confirm the exact amount with your nephrologist.'}); }
+  if (C('ckd') && !C('dial')) { pg = .8 * refKg; notes.push({t: `Protein set to ${r0(pg)} g (0.8 g per kg).`, why: 'KDIGO 2024 guidance for non-dialysis CKD recommends 0.8 g/kg and avoiding high protein (>1.3 g/kg). Confirm your exact target (often 0.6–0.8 g/kg) with your nephrologist.'}); }
   if (C('dial')) { pg = 1.2 * refKg; notes.push({t: `Protein set to ${r0(pg)} g (1.2 g per kg).`, why: 'Dialysis removes protein, so needs go up (KDOQI guidance: 1.0–1.2 g/kg).'}); }
   pg = r0(pg);
-  let fatPct = p.diet === 'med' ? .35 : .3, cap = null, carbG = null;
+  let fatPct = p.diet === 'med' ? .35 : .3, cap = null, maxCarbG = null, carbG = null;
   if (p.diet === 'keto') carbG = 30;
-  if (p.diet === 'lowcarb') cap = .26;
-  if (C('t2d')) { cap = Math.min(cap ?? 1, .4); notes.push({t: 'Carbs capped at 40% of calories and spread across meals. Carbs per meal show in your log.', why: 'Moderate carb intake helps blood sugar in type 2 diabetes and prediabetes (ADA guidance allows a range; your care team may set a specific number).'}); }
-  if (C('pcos')) { cap = Math.min(cap ?? 1, .4); notes.push({t: 'Moderate carbs (≤40%) and higher protein.', why: 'Can improve insulin resistance, which is common with PCOS.'}); }
-  if (C('t1d')) notes.push({t: 'Carbs per meal show in your log to help with insulin dosing.', why: 'Follow the carb targets and ratios your diabetes team gave you.'});
-  let fg, cg;
-  if (carbG != null) { cg = carbG; fg = r0((kcal - pg * 4 - cg * 4) / 9); }
-  else { fg = r0(Math.max(kcal * fatPct, .6 * p.kg) / 9); cg = r0((kcal - pg * 4 - fg * 9) / 4); if (cap && cg * 4 > kcal * cap) { cg = r0(kcal * cap / 4); fg = r0((kcal - pg * 4 - cg * 4) / 9); } }
+  if (p.diet === 'lowcarb') { cap = .26; maxCarbG = 130; }
+  if (C('t2d')) {
+    const t2Cap = C('ckd') && !C('dial') ? .35 : .25, t2Max = C('ckd') && !C('dial') ? 160 : 130;
+    cap = Math.min(cap ?? 1, t2Cap); maxCarbG = Math.min(maxCarbG ?? 1e9, t2Max);
+  }
+  if (C('t1d') && !C('t2d')) {
+    cap = Math.min(cap ?? 1, .4); maxCarbG = Math.min(maxCarbG ?? 1e9, 180);
+  }
+  if (C('pcos')) { cap = Math.min(cap ?? 1, .35); maxCarbG = Math.min(maxCarbG ?? 1e9, 150); }
+  if (C('masld')) { cap = Math.min(cap ?? 1, .35); maxCarbG = Math.min(maxCarbG ?? 1e9, 160); }
+  let fg, cg, carbCapped = false;
+  if (carbG != null) { cg = carbG; fg = r0((kcal - pg * 4 - cg * 4) / 9); carbCapped = true; }
+  else {
+    fg = r0(Math.max(kcal * fatPct, .6 * p.kg) / 9);
+    cg = r0((kcal - pg * 4 - fg * 9) / 4);
+    const limG = Math.min(cap ? r0(kcal * cap / 4) : 1e9, maxCarbG ?? 1e9);
+    if (cg > limG) {
+      cg = limG; carbCapped = true;
+      // When carbs are lowered for insulin/metabolic conditions, share calories with lean protein (up to ~30% / 2.0 g/kg) so fat doesn't climb excessively
+      if (!C('ckd') && !C('dial') && !C('gout') && p.diet !== 'keto') {
+        const targetP = r0(Math.min(2.0 * refKg, kcal * .3 / 4));
+        if (targetP > pg) pg = targetP;
+      }
+      fg = r0((kcal - pg * 4 - cg * 4) / 9);
+    }
+  }
   if (cg < 0) { cg = 0; fg = r0((kcal - pg * 4) / 9); }
-  notes.splice(1, 0, {t: `Protein ${pg} g, carbs ${cg} g, fat ${fg} g.`, why: `Protein ${(pg / p.kg).toFixed(1)} g per kg of body weight for your goal and training; fat ${r0(fg * 9 / kcal * 100)}% of calories; the rest from carbs.`});
+  if (fg < r0(.5 * p.kg)) { fg = r0(.5 * p.kg); cg = Math.max(0, r0((kcal - pg * 4 - fg * 9) / 4)); }
+  notes.splice(1, 0, {t: `Protein ${pg} g, carbs ${cg} g, fat ${fg} g.`, why: carbCapped
+    ? `Protein ${(pg / p.kg).toFixed(1)} g/kg; carbs capped at ${cg} g (${r0(cg * 4 / kcal * 100)}%); remaining ${r0(fg * 9 / kcal * 100)}% from fat (favor unsaturated fats like olive oil, fish, nuts and avocado).`
+    : `Protein ${(pg / p.kg).toFixed(1)} g/kg for your goal and training; fat ${r0(fg * 9 / kcal * 100)}% of calories; the rest from carbs.`});
+  if (C('t2d')) {
+    const mealLo = r0(cg * .27), mealHi = r0(cg * .33);
+    notes.push({t: `Carbs capped at ${cg} g/day (about ${mealLo}–${mealHi} g per meal). Carbs per meal show in your log.`, why: 'ADA consensus recognizes lower-carb patterns (≤130 g/day or ~30–45 g/meal) to blunt blood sugar spikes and improve A1c. Emphasize high-fiber, minimally processed carbs and coordinate medication changes with your care team.'});
+  }
+  if (C('t1d')) {
+    notes.push({t: `Moderate, predictable carbs (${cg} g/day, about ${r0(cg / 3)} g per meal). Carbs per meal show in your log.`, why: 'Helps with consistent insulin-to-carb dosing. Follow the exact carb targets and insulin ratios your diabetes team gave you.'});
+    if (p.diet === 'keto' || p.diet === 'lowcarb') warn.push('With Type 1 diabetes, lowering carbs significantly changes insulin needs and raises hypoglycemia risk. Coordinate closely with your endocrinologist.');
+  }
+  if (C('pcos')) notes.push({t: `Lower-glycemic carbs (≤${cg} g/day), higher protein (${pg} g) and at least 30 g fiber.`, why: 'Targets insulin resistance (present in 50–75% of PCOS). Pair carbs with protein, fiber and healthy fats; magnesium and vitamin D are also watched.'});
   const mi = defaultMicro(kcal);
   mi.k.v = m ? 3400 : 2600; if (a < 19) mi.k.v = m ? 3000 : 2300;
   mi.ca.v = a < 19 ? 1300 : (f && a > 50) || a > 70 ? 1200 : 1000;
@@ -1650,24 +1691,46 @@ function computePlan(p) {
   if (p.diet === 'vegan' || p.diet === 'veg') { pr.add('b12'); notes.push({t: 'Vitamin B12 is a priority.', why: p.diet === 'vegan' ? 'B12 is found almost only in animal foods, so vegans generally need a supplement or fortified foods.' : 'Vegetarians often run low on B12.'}); mi.fe.v = r0(mi.fe.v * 1.8); notes.push({t: `Iron target raised to ${mi.fe.v} mg.`, why: 'Iron from plants is absorbed less well, so the recommended intake is 1.8× higher for vegetarians and vegans.'}); }
   if (preg) { pr.add('fol'); pr.add('fe'); notes.push({t: 'Folate (600 mcg) and iron (27 mg) are priorities.', why: 'Needs rise in pregnancy. Most doctors also recommend a prenatal vitamin.'}); }
   if (f && a >= 19 && a <= 50 && !preg) pr.add('fe'); if (a > 50) pr.add('b12');
-  if (C('htn')) { mi.na.v = 1500; pr.add('na'); notes.push({t: 'Sodium limit 1,500 mg a day.', why: 'American Heart Association goal for high blood pressure. The DASH pattern (more fruit, vegetables, beans and low-fat dairy) also helps.'}); }
-  if (C('chol')) { sfatPct = 6; pr.add('sfat'); mi.fib.v = Math.max(mi.fib.v, 30); notes.push({t: 'Saturated fat under 6% of calories, fiber at least 30 g.', why: 'Lowers LDL cholesterol (American Heart Association guidance). Soluble fiber from oats, beans and barley helps most.'}); }
-  if (C('t2d') || C('masld')) { mi.fib.v = Math.max(mi.fib.v, 30); pr.add('fib'); notes.push({t: 'Fiber at least 30 g, and keep added sugar low (under 5% of calories).', why: C('t2d') ? 'Steadier blood sugar.' : 'Sugar, especially from drinks, worsens fatty liver.'}); }
-  if (C('ckd') || C('dial')) { mi.na.v = Math.min(mi.na.v, 2000); mi.k.skip = 1; notes.push({t: 'Sodium limit 2,000 mg. Potassium has no target.', why: 'Kidney disease can make potassium build up. Your care team will tell you whether to limit potassium and phosphorus, which this app doesn’t track.'}); }
-  if (C('ibs')) { mi.fib.v = Math.min(mi.fib.v, 25); notes.push({t: 'Fiber target set to 25 g.', why: 'Increase fiber slowly. Soluble fiber (oats, psyllium) is usually better tolerated. A dietitian can guide a low-FODMAP trial.'}); }
-  if (C('celiac')) { notes.push({t: 'Strictly gluten-free. Recipes flag gluten and offer swaps.', why: 'Always check labels too. Celiac disease can lower iron, calcium, vitamin D and B12, so those are watched closely.'}); ['fe','ca','vd','b12'].forEach(k => pr.add(k)); }
-  if (C('gout')) notes.push({t: 'Go easy on organ meats, shellfish, beer and sugary drinks.', why: 'They raise uric acid. Low-fat dairy and cherries may help. Drink plenty of water.'});
-  if (C('hypo')) notes.push({t: 'No calorie change for an underactive thyroid that’s treated.', why: 'Take your thyroid pill 30–60 minutes before food, away from calcium and iron supplements.'});
-  if (C('osteo')) { mi.ca.v = 1200; mi.vd.v = 20; pr.add('ca'); pr.add('vd'); notes.push({t: 'Calcium 1,200 mg and vitamin D 20 mcg (800 IU).', why: 'Bone Health & Osteoporosis Foundation guidance.'}); }
-  if (C('anemia')) { pr.add('fe'); pr.add('vc'); notes.push({t: 'Iron is a priority. Eat vitamin C with iron-rich foods.', why: 'Vitamin C boosts iron absorption. Take any iron supplement exactly as your doctor prescribed.'}); }
-  if (C('lowd')) { pr.add('vd'); notes.push({t: 'Vitamin D is a priority.', why: 'Food rarely covers a deficiency. Follow your doctor’s supplement dose.'}); }
-  if (C('lowb12')) { pr.add('b12'); notes.push({t: 'Vitamin B12 is a priority.', why: 'Follow your doctor’s treatment plan. Some people need shots rather than food or pills.'}); }
+  if (C('t2d')) { sfatPct = Math.min(sfatPct, 8); mi.fib.v = Math.max(mi.fib.v, 30); pr.add('fib'); pr.add('mg'); notes.push({t: 'Fiber at least 30 g, saturated fat under 8%, magnesium watched.', why: 'Fiber slows glucose absorption; keeping saturated fat low protects cardiovascular health alongside blood sugar.'}); }
+  if (C('t1d')) { mi.fib.v = Math.max(mi.fib.v, 30); pr.add('fib'); }
+  if (C('pcos')) { sfatPct = Math.min(sfatPct, 8); mi.fib.v = Math.max(mi.fib.v, 30); pr.add('fib'); pr.add('mg'); pr.add('vd'); }
+  if (C('masld')) { sfatPct = Math.min(sfatPct, 7); mi.fib.v = Math.max(mi.fib.v, 30); pr.add('fib'); pr.add('sfat'); notes.push({t: `Carbs capped at ${cg} g, saturated fat under 7%, fiber at least 30 g.`, why: 'AASLD guidance: limiting added sugars/fructose, refined carbs and saturated fat while favoring Mediterranean unsaturated fats reduces liver fat.'}); }
+  if (C('htn')) {
+    mi.na.v = Math.min(mi.na.v, 1500); sfatPct = Math.min(sfatPct, 7); mi.fib.v = Math.max(mi.fib.v, 30);
+    pr.add('na'); pr.add('mg'); pr.add('fib');
+    if (!C('ckd') && !C('dial')) { mi.k.v = Math.max(mi.k.v, m ? 3800 : 3500); pr.add('k'); }
+    notes.push({t: `Sodium limit 1,500 mg${!C('ckd') && !C('dial') ? `, potassium ${mi.k.v.toLocaleString()} mg` : ''}, saturated fat under 7%.`, why: 'AHA/ACC & DASH guidance for blood pressure: cutting sodium while boosting potassium, magnesium and fiber from vegetables, fruit, beans and low-fat dairy lowers systolic BP.'});
+  }
+  if (C('chol')) { sfatPct = Math.min(sfatPct, 6); mi.na.v = Math.min(mi.na.v, 2000); mi.fib.v = Math.max(mi.fib.v, 30); pr.add('sfat'); pr.add('fib'); pr.add('na'); notes.push({t: 'Saturated fat under 6% of calories, fiber at least 30 g, sodium under 2,000 mg.', why: 'AHA/ACC guidance for lowering LDL cholesterol. Soluble fiber from oats, beans, lentils and barley helps most.'}); }
+  if (C('osteo')) {
+    mi.ca.v = 1200; mi.vd.v = Math.max(mi.vd.v, a >= 50 ? 25 : 20); mi.na.v = Math.min(mi.na.v, 2000);
+    ['ca','vd','mg'].forEach(k => pr.add(k));
+    notes.push({t: `Calcium 1,200 mg, vitamin D ${mi.vd.v} mcg (${mi.vd.v * 40} IU), protein ≥1.2 g/kg, sodium ≤2,000 mg.`, why: 'BHOF bone health guidance: calcium, vitamin D, magnesium and adequate protein build bone strength, while lower sodium reduces urinary calcium loss.'});
+  }
+  if (C('ckd') || C('dial')) {
+    mi.na.v = Math.min(mi.na.v, 2000); mi.k.skip = 1; pr.delete('k'); pr.add('na');
+    if (!C('ibs')) mi.fib.v = Math.max(mi.fib.v, 25);
+    notes.push({t: 'Sodium limit 2,000 mg. Potassium target turned off.', why: 'KDIGO/KDOQI guidance: kidney disease can make potassium and phosphorus build up. Follow the exact electrolyte limits your nephrology team sets.'});
+    if (C('osteo')) warn.push('Because you have both kidney disease and bone loss, confirm your exact calcium and vitamin D targets with your nephrologist before taking supplements.');
+  }
+  if (C('celiac')) {
+    if (!C('ibs')) mi.fib.v = Math.max(mi.fib.v, 28);
+    notes.push({t: 'Strictly gluten-free. Iron, calcium, vitamin D, B12, folate and fiber are watched.', why: 'Celiac malabsorption and unenriched gluten-free grains commonly cause these gaps. Recipes flag gluten and offer swaps — always check labels too.'});
+    ['fe','ca','vd','b12','fol','fib'].forEach(k => pr.add(k));
+  }
+  if (C('ibs')) { mi.fib.v = Math.min(mi.fib.v, 25); pr.add('fib'); notes.push({t: 'Fiber target moderated to 25 g/day.', why: 'ACG IBS guidance: build fiber slowly and favor soluble fiber (oats, chia, psyllium, carrots) over harsh insoluble bran. A dietitian can guide a low-FODMAP trial.'}); }
+  if (C('gout')) notes.push({t: 'Extra hydration added; protein kept moderate (≤1.6 g/kg).', why: 'ACR gout guidance: stay well hydrated and limit organ meats, shellfish, beer/alcohol and high-fructose sugary drinks. Favor low-fat dairy, eggs and plant proteins; high-dose vitamin C supplements are not recommended for gout.'});
+  if (C('hypo')) { ['vd','fe','b12'].forEach(k => pr.add(k)); notes.push({t: 'No crash calorie cut; vitamin D, iron and B12 are watched.', why: 'Treated hypothyroidism does not need extreme restriction, and deficiencies in D, iron and B12 commonly overlap. Take levothyroxine 30–60 min before food and 4 hours away from calcium or iron.'}); }
+  if (C('anemia')) { mi.vc.v = Math.max(mi.vc.v, 100); pr.add('fe'); pr.add('vc'); notes.push({t: `Iron (${mi.fe.v} mg) and vitamin C (${mi.vc.v} mg) are priorities.`, why: 'Vitamin C boosts iron absorption; keep coffee, tea and calcium supplements separate from iron-rich meals. Follow your doctor’s prescribed iron supplement dose.'}); }
+  if (C('lowd')) { mi.vd.v = Math.max(mi.vd.v, a >= 50 ? 25 : 20); pr.add('vd'); notes.push({t: `Vitamin D target raised to ${mi.vd.v} mcg (${mi.vd.v * 40} IU).`, why: 'Food rarely corrects a deficiency on its own. Take vitamin D with a meal containing fat and follow your doctor’s repletion dose.'}); }
+  if (C('lowb12')) { mi.b12.v = Math.max(mi.b12.v, 4); pr.add('b12'); pr.add('fol'); notes.push({t: 'Vitamin B12 target raised to 4 mcg and folate is watched.', why: 'Aim for B12-rich or fortified foods alongside your doctor’s oral or injection repletion plan.'}); }
   if (p.alc === 2) notes.push({t: 'Drinks count too.', why: 'Alcohol has 7 kcal per gram and is easy to forget, so log it.'});
   if (/warfarin|coumadin/i.test(p.meds)) notes.push({t: 'You take warfarin: keep vitamin K steady.', why: 'Eat about the same amount of leafy greens each week instead of big swings, and talk to your doctor before changing your diet.'});
   if (/metformin/i.test(p.meds)) { pr.add('b12'); notes.push({t: 'Vitamin B12 is watched.', why: 'Long-term metformin can lower B12.'}); }
   if (a < 18) warn.push('These formulas are designed for adults. Teens should set nutrition goals with a doctor.');
   mi.sfat.v = r0(kcal * sfatPct / 100 / 9);
   let wg = clamp(Math.round(p.kg * 35 / 240), 6, 16); if (preg) wg += 1; if (bf) wg += 3;
+  if (C('gout') && !C('dial')) wg = Math.min(16, wg + 2);
   if (C('dial')) { wg = S.goals.water || 8; notes.push({t: 'Water goal not changed.', why: 'Dialysis usually comes with a fluid limit. Set the glass count to match it.'}); }
   if (p.avoid.length) notes.push({t: `Avoiding: ${p.avoid.map(k => AVOID.find(x => x[0] === k)[1].toLowerCase()).join(', ')}.`, why: 'Recipes flag these and suggest swaps. Always check labels yourself.'});
   return {goals: {kcal, p: pg, c: cg, f: fg, water: wg}, plan: {notes, warn, prio: [...pr], micro: mi, sfatPct, bmr: r0(bmr), tdee: r0(tdee)}};
@@ -1678,7 +1741,7 @@ function renderResult() {
   ${pl.warn.map(w => `<p class="note" style="color:var(--warn)">${esc(w)}</p>`).join('')}
   <h3>Why these numbers</h3><div class="plan"><ul>${pl.notes.map(n => `<li>${esc(n.t)} <small>${esc(n.why)}</small></li>`).join('')}</ul></div>
   <h3>Daily vitamins and minerals</h3><div class="card">${MICRO.filter(m => !mi[m.k].skip).map(m => `<div class="nut"><span>${m.n}${pl.prio.includes(m.k) ? ' ★' : ''}</span><span></span><span>${mi[m.k].max ? 'max ' : ''}${fmt(mi[m.k].v)} ${m.u}</span></div>`).join('')}</div>
-  <p class="note">Based on standard formulas and guidelines (Dietary Reference Intakes, ADA, AHA, KDOQI). This isn’t medical advice: if your doctor or dietitian gave you specific numbers, use theirs in Settings.</p>`;
+  <p class="note">Based on standard formulas and guidelines (Dietary Reference Intakes, ADA, AHA/ACC, KDIGO/KDOQI, AASLD, ACG, ACR, BHOF). This isn’t medical advice: if your doctor or dietitian gave you specific numbers, use theirs in Settings.</p>`;
 }
 function svGo(n) {
   svStep = clamp(n, 0, 5);
