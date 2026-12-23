@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -97,7 +97,7 @@ function calc(food, amt, ui) {
   return o;
 }
 const gIdx = f => f.units.findIndex(u => u[0] === 'g');
-const srcLabel = s => ({found:'USDA Foundation', fndds:'USDA FNDDS', sr:'USDA SR Legacy', chain:'Restaurant', label:'Product label', custom:'My food', off:'Open Food Facts', usda:'USDA Branded'}[s] || '');
+const srcLabel = s => ({found:'USDA Foundation', fndds:'USDA FNDDS', sr:'USDA SR Legacy', chain:'Restaurant', brand:'Brand', label:'Product label', custom:'My food', off:'Open Food Facts', usda:'USDA Branded'}[s] || '');
 
 // ---------------------------------------------------------------- search
 let IDX = [];
@@ -107,6 +107,7 @@ const tokz = s => s.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9%]+/).fi
 const GENERIC = /^(fish|soft drink|beverages|crustaceans|mollusks|cereals ready-to-eat|candies|spices|game meat|alcoholic beverage)$/i;
 const DRIED = new Set(['dried','dehydrated','powder','dry','freeze','flour','frozen','canned','concentrate','unprepared','uncooked','unbaked','dough','mix','refrigerated']);
 const PRODUCE = /fruit|vegetable|banana|apple|citrus|berr|melon|grape|peach|pear|tomato|lettuce|potato|onion|pepper/i;
+const BRAND_ALIASES = {strips:['fingers','tenders'], tenders:['fingers','strips'], fingers:['strips','tenders'], chunks:['bites','nuggets'], bites:['chunks','nuggets'], nuggets:['bites','chunks'], filets:['fillets'], fillets:['filets'], tortillas:['wraps'], tortilla:['wrap']};
 function buildIndex() {
   IDX = BANK.map(r => {
     const n = r[0].toLowerCase(), parts = n.split(',');
@@ -114,14 +115,20 @@ function buildIndex() {
     // restaurant items: match on the item name first, then the chain name
     let chainT = null;
     if (r[1] === 'chain') { const chain = tokz(parts[0]), item = tokz(parts.slice(1).join(' ')); t = [...item, ...chain]; seg = item.length; chainT = chain; }
+    // branded products: brand name is the core segment (don't penalize long descriptive subtitles)
+    else if (r[1] === 'brand') { seg = Math.min(2, t.length); }
     // "Fish, salmon, ..." / "Soft drink, cola": the useful word is the second one
     else if (GENERIC.test(parts[0].trim()) && parts.length > 1) { const g = tokz(parts[0]), rest = tokz(parts.slice(1).join(' ')); t = [...rest, ...g]; seg = tokz(parts[1]).length; }
+    const baseLen = t.length;
+    const extra = [];
+    for (const w of t) if (BRAND_ALIASES[w]) BRAND_ALIASES[w].forEach(a => { if (!t.includes(a) && !extra.includes(a)) extra.push(a); });
+    if (extra.length) t = [...t, ...extra];
     let bonus = 0;
     if (t.includes('raw') && PRODUCE.test(r[2] + ' ' + parts[0])) bonus += .8;
     if (t.includes('nfs') || t.includes('ns') || t.includes('plain')) bonus += .8;
     if (r[1] !== 'chain' && !(r[3 + NUT.length]?.length)) bonus -= .25;
     const odd = t.filter(w => DRIED.has(w));
-    return {t, seg, len: t.length, src: r[1], bonus, chainT, odd};
+    return {t, seg, len: baseLen, src: r[1], bonus, chainT, odd};
   });
 }
 function qTokens(q) {
@@ -154,23 +161,24 @@ function scoreTokens(qt, t, seg) {
   for (let j = 0; j < Math.min(seg, t.length); j++) if (!used.has(j)) sc -= 1.2;
   return sc;
 }
-const SRCB = {found: 0, fndds: .6, sr: 0, chain: -1.2}; // FNDDS has the most complete vitamins and portions
+const SRCB = {found: 0, fndds: .6, sr: 0, brand: .4, chain: -1.2}; // FNDDS has the most complete vitamins and portions
 function search(q, filter = 'all', limit = 40) {
   const qt = qTokens(q);
   const out = [];
-  if (filter !== 'chain' && filter !== 'all-bank') {
+  if (filter !== 'chain' && filter !== 'brand' && filter !== 'all-bank') {
     for (const f of S.myFoods) {
       const sc = qt.length ? scoreTokens(qt, tokz(f.name), 99) : 1;
       if (sc != null) out.push({id: f.id, sc: sc + 2 + Math.min(S.uses[f.id] || 0, 5)});
     }
   }
   if (filter === 'mine') return out.sort((a, b) => b.sc - a.sc).slice(0, limit);
-  if (!qt.length) return out.slice(0, limit);
-  const wantChain = filter === 'chain';
+  if (!qt.length && filter !== 'brand' && filter !== 'chain') return out.slice(0, limit);
+  const wantChain = filter === 'chain', wantBrand = filter === 'brand';
   for (let i = 0; i < IDX.length; i++) {
     const x = IDX[i];
     if (wantChain && x.src !== 'chain') continue;
-    const sc = scoreTokens(qt, x.t, x.seg);
+    if (wantBrand && x.src !== 'brand') continue;
+    const sc = qt.length ? scoreTokens(qt, x.t, x.seg) : 1;
     if (sc == null) continue;
     const id = 'b' + i;
     const cb = x.chainT && qt.some(q => x.chainT.some(c => tokMatch(q, c))) ? 2.7 : 0;
@@ -383,7 +391,7 @@ function openSearch(meal) { srMeal = meal || null; $('q').value = ''; srFilter =
 function setChips() { document.querySelectorAll('#srFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === srFilter)); }
 function foodRow(f, extra = '') {
   const [ui, amt] = defaultUnit(f), u = f.units[ui], n = calc(f, amt, ui);
-  const b = f.src === 'chain' ? '<span class="badge">Restaurant</span>' : f.id[0] === 'c' ? `<span class="badge b2">${f.src === 'off' || f.src === 'usda' ? 'Scanned' : 'Mine'}</span>` : '';
+  const b = f.src === 'chain' ? '<span class="badge">Restaurant</span>' : f.src === 'brand' ? '<span class="badge b3">Brand</span>' : f.id[0] === 'c' ? `<span class="badge b2">${f.src === 'off' || f.src === 'usda' ? 'Brand' : 'Mine'}</span>` : '';
   return `<button class="res" data-fid="${esc(f.id)}"${extra}><div class="n"><div>${b}${esc(f.name)}</div><small>${amt} ${esc(u[0])}${u[1] && u[0] !== 'g' ? ` (${r0(u[1])} g)` : ''} · P ${r1(n.p)} · C ${r1(n.c)} · F ${r1(n.f)}</small></div><span class="kc">${r0(n.kcal)} kcal</span></button>`;
 }
 function renderSearch() {
@@ -407,19 +415,17 @@ $('srFilter').onclick = e => { const b = e.target.closest('button'); if (!b) ret
 $('srList').onclick = e => { const b = e.target.closest('[data-fid]'); if (b) openFood(getFood(b.dataset.fid)); };
 $('newFoodBtn').onclick = () => openCustom({name: $('q').value.trim()});
 
-// online search for packaged products (Open Food Facts)
+// online search for packaged products (Open Food Facts Search + USDA Branded fallback)
 $('offBtn').onclick = async () => {
   const q = $('q').value.trim(); if (!q) return;
-  $('offBtn').disabled = true; $('offBtn').textContent = 'Searching Open Food Facts…';
+  $('offBtn').disabled = true; $('offBtn').textContent = 'Searching brands online…';
   try {
-    const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&fields=code,product_name,brands,serving_size,serving_quantity,nutriments`;
-    const d = await (await fetch(url)).json();
-    const foods = (d.products || []).map(p => offFood(p, p.code)).filter(Boolean);
+    const foods = await searchBrandsOnline(q, 16);
     window._off = foods;
     $('srList').querySelector('.offwrap')?.remove();
-    const html = foods.length ? `<p class="hint">From Open Food Facts (tap to view and save):</p>` + foods.map((f, i) => foodRow(f, ` data-off="${i}"`)).join('') + '<p class="hint">From the food bank:</p>' : '<p class="hint">Nothing found online either. You can create a custom food from the label.</p>';
+    const html = foods.length ? `<p class="hint">Packaged brands online (tap to view and save):</p>` + foods.map((f, i) => foodRow(f, ` data-off="${i}"`)).join('') + '<p class="hint">From the food bank:</p>' : '<p class="hint">Nothing found online either. You can create a custom food from the label.</p>';
     $('srList').insertAdjacentHTML('afterbegin', `<div class="offwrap">${html}</div>`);
-  } catch { toast('Couldn’t reach Open Food Facts. Are you online?'); }
+  } catch { toast('Couldn’t reach the brand database. Are you online?'); }
   $('offBtn').disabled = false; $('offBtn').textContent = 'Search packaged brands online';
 };
 $('srList').addEventListener('click', e => { const b = e.target.closest('[data-off]'); if (b) { e.stopPropagation(); const f = window._off[+b.dataset.off]; openFood(f); } }, true);
@@ -500,29 +506,90 @@ $('cfSave').onclick = () => {
 
 // ---------------------------------------------------------------- barcode lookups
 const OFFN = [['kcal','energy-kcal',1],['p','proteins',1],['c','carbohydrates',1],['f','fat',1],['fib','fiber',1],['sfat','saturated-fat',1],['na','sodium',1000],['k','potassium',1000],['ca','calcium',1000],['fe','iron',1000],['mg','magnesium',1000],['vd','vitamin-d',1e6],['vc','vitamin-c',1000],['b12','vitamin-b12',1e6],['fol','folates',1e6]];
-function offFood(p, code) {
+function offFood(p, code, strict = false) {
   const nm = p.nutriments || {};
-  let v = OFFN.map(([, k, m]) => nm[k + '_100g'] != null && nm[k + '_100g'] !== '' ? +nm[k + '_100g'] * m : null);
+  let v = OFFN.map(([, k, m]) => nm[k + '_100g'] != null && nm[k + '_100g'] !== '' && Number.isFinite(+nm[k + '_100g']) ? +nm[k + '_100g'] * m : null);
   if (v[0] == null && nm['energy_100g'] != null) v[0] = +nm['energy_100g'] / 4.184;
-  if (v[0] == null) return null;
-  const name = [p.brands?.split(',')[0], p.product_name].filter(Boolean).join(' ').trim() || 'Product ' + code;
-  const sq = +p.serving_quantity;
-  const units = (sq > 0 ? [[(p.serving_size || 'serving').replace(/\s*\(.*\)/, '').replace(/^1\s+/, '') || 'serving', sq]] : []).concat([['g', 1], ['oz', 28.35]]);
-  return {id: 'c' + (code || Date.now().toString(36)), name, src: 'off', code, per: '100g', v: v.map(x => x == null ? null : Math.round(x * 100) / 100), units};
+  if (v[0] == null || v[0] < 0 || v[0] > 920) return null;
+  if (strict) {
+    const [kc, pr, ca, fa] = v, est = (pr || 0) * 4 + (ca || 0) * 4 + (fa || 0) * 9;
+    if ((pr || 0) + (ca || 0) + (fa || 0) > 105) return null;
+    if (kc > 25 && (pr != null || ca != null || fa != null) && (est <= 0 || est / kc < 0.65 || est / kc > 1.45)) return null;
+  }
+  const rawB = Array.isArray(p.brands) ? (p.brands[0] || '') : (p.brands || '');
+  const brand = String(rawB).replace(/^[a-z]{2}:/i, '').split(',')[0].trim();
+  const pname = (p.product_name || '').trim();
+  if (strict && !pname) return null;
+  const dup = brand && pname.toLowerCase().includes(brand.toLowerCase().split(' ')[0]);
+  const name = [dup ? '' : brand, pname].filter(Boolean).join(' ').trim() || 'Product ' + code;
+  if (strict && /milk|shake|core power|premier protein|drink|soda|gatorade|celsius|monster/i.test(name) && v[0] > 110) return null;
+  let sq = +p.serving_quantity;
+  if (sq > 0 && sq < 5 && v[0] > 40) sq = 0;
+  let sl = (p.serving_size || 'serving').replace(/\s*\(.*\)/, '').replace(/^1\s+/, '').trim() || 'serving';
+  if (/^\d+(\.\d+)?\s*(g|ml|oz)$/i.test(sl)) sl = 'serving';
+  const units = (sq > 0 ? [[sl, sq]] : []).concat([['g', 1], ['oz', 28.35]]);
+  return {id: 'c' + (code || Date.now().toString(36)), name, src: 'off', code: code || null, per: '100g', v: v.map(x => x == null ? null : Math.round(x * 100) / 100), units};
 }
 const USDAN = {1008:'kcal',1003:'p',1005:'c',1004:'f',1079:'fib',1258:'sfat',1093:'na',1092:'k',1087:'ca',1089:'fe',1090:'mg',1114:'vd',1162:'vc',1178:'b12',1190:'fol'};
+function usdaToFood(hit, codeOverride) {
+  const vals = {}; (hit.foodNutrients || []).forEach(n => { const kk = USDAN[n.nutrientId]; if (kk && vals[kk] == null) vals[kk] = n.value; });
+  if (vals.kcal == null) return null;
+  const sg = hit.servingSizeUnit && /^g|grm|ml/i.test(hit.servingSizeUnit) ? +hit.servingSize : 0;
+  const b = (hit.brandName || hit.brandOwner || '').trim(), desc = (hit.description || '').trim();
+  const dup = b && desc.toLowerCase().includes(b.toLowerCase().split(' ')[0]);
+  const name = [dup ? '' : b, desc].filter(Boolean).join(' ').replace(/\b([A-Z]{2,})\b/g, w => w[0] + w.slice(1).toLowerCase());
+  const code = codeOverride || hit.gtinUpc || String(hit.fdcId || Date.now().toString(36));
+  return {id: 'c' + code, name, src: 'usda', code: hit.gtinUpc || null, per: '100g', v: NUT.map(n => vals[n] ?? null),
+    units: (sg > 0 ? [[(hit.householdServingFullText || 'serving').toLowerCase().replace(/^1\s+/, ''), sg]] : []).concat([['g', 1], ['oz', 28.35]])};
+}
 async function usdaLookup(code) {
   const k = S.usdaKey || 'DEMO_KEY';
   const d = await (await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(k)}&dataType=Branded&pageSize=5&query=${encodeURIComponent(code)}`)).json();
   const strip = s => String(s || '').replace(/^0+/, '');
   const hit = (d.foods || []).find(f => strip(f.gtinUpc) === strip(code));
-  if (!hit) return null;
-  const vals = {}; (hit.foodNutrients || []).forEach(n => { const kk = USDAN[n.nutrientId]; if (kk && vals[kk] == null) vals[kk] = n.value; });
-  if (vals.kcal == null) return null;
-  const sg = hit.servingSizeUnit && /^g|grm|ml/i.test(hit.servingSizeUnit) ? +hit.servingSize : 0;
-  const name = [hit.brandName || hit.brandOwner, hit.description].filter(Boolean).join(' ').replace(/\b([A-Z]{2,})\b/g, w => w[0] + w.slice(1).toLowerCase());
-  return {id: 'c' + code, name, src: 'usda', code, per: '100g', v: NUT.map(n => vals[n] ?? null),
-    units: (sg > 0 ? [[(hit.householdServingFullText || 'serving').toLowerCase().replace(/^1\s+/, ''), sg]] : []).concat([['g', 1], ['oz', 28.35]])};
+  return hit ? usdaToFood(hit, code) : null;
+}
+const brandCache = new Map();
+async function searchBrandsOnline(q, limit = 10) {
+  const cq = q.toLowerCase().trim();
+  if (brandCache.has(cq)) return brandCache.get(cq).slice(0, limit);
+  const tries = [cq];
+  if (/\bfingers?\b/.test(cq)) tries.push(cq.replace(/\bfingers?\b/g, 'strips'));
+  if (/\btenders?\b/.test(cq)) tries.push(cq.replace(/\btenders?\b/g, 'strips'));
+  if (/\bnuggets?\b/.test(cq)) tries.push(cq.replace(/\bnuggets?\b/g, 'bites'));
+  const seen = new Set(), out = [];
+  const push = f => { if (!f) return; const k = f.name.toLowerCase().replace(/[^a-z0-9]/g, ''); if (!seen.has(k)) { seen.add(k); out.push(f); } };
+  for (const tq of tries) {
+    try {
+      const r = await fetch(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(tq)}&page_size=14&fields=code,product_name,brands,serving_size,serving_quantity,nutriments`);
+      if (r.ok) { const d = await r.json(); (d.hits || []).forEach(p => push(offFood(p, p.code, true))); }
+    } catch {}
+    if (out.length >= 4) break;
+  }
+  // Fallback to USDA Branded (Lucene +all tokens) when OFF had few matches or user set a personal USDA key
+  if (out.length < 3 || S.usdaKey) {
+    try {
+      const k = S.usdaKey || 'DEMO_KEY', plusQ = qTokens(tries[0]).map(w => '+' + w).join(' ');
+      if (plusQ) {
+        const r = await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(k)}&dataType=Branded&pageSize=8&query=${encodeURIComponent(plusQ)}`);
+        if (r.ok) { const d = await r.json(); (d.foods || []).forEach(h => push(usdaToFood(h))); }
+      }
+    } catch {}
+  }
+  // Rank online hits by how well they match the user's spoken query
+  const qt = qTokens(cq);
+  out.forEach(f => {
+    const ft = tokz(f.name);
+    const extra = []; ft.forEach(w => { if (BRAND_ALIASES[w]) extra.push(...BRAND_ALIASES[w]); });
+    const allT = [...ft, ...extra];
+    let hit = 0;
+    qt.forEach(w => { if (allT.some(nt => tokMatch(w, nt))) hit++; });
+    f._sc = hit * 3 + (f.units.length > 2 ? 1 : 0) - ft.length * 0.05;
+    f._hit = hit;
+  });
+  out.sort((a, b) => b._sc - a._sc);
+  brandCache.set(cq, out);
+  return out.slice(0, limit);
 }
 async function lookupCode(code) {
   const mine = S.myFoods.find(f => f.code === code || f.code === code.replace(/^0/, '') || '0' + f.code === code);
@@ -842,17 +909,21 @@ function chooseUnit(food, p) {
   const [ix, a] = defaultUnit(food);
   return U[ix][0] === 'g' ? [ix, p.amt * a] : [ix, p.amt];
 }
+let spGen = 0;
 function parseAndShow(text) {
+  const gen = ++spGen;
   const {meal, parts} = splitFoods(text);
   if (meal) $('spMeal').value = meal;
   spItems = parts.map(part => {
     const p = parsePart(part);
+    const origWords = p.words;
     let hits = search(p.words, 'all', 6);
     if (p.unit === 'can') {
       const ch = search('canned ' + p.words, 'all', 6);
       if (ch.length && (!hits.length || !getFood(hits[0].id).units.some(u => /\bcan\b/i.test(u[0])))) hits = ch;
     }
     if (p.size) { const h2 = search(p.size + ' ' + p.words, 'all', 6); if (h2.length && (!hits.length || h2[0].sc > hits[0].sc)) { hits = h2; p.words = p.size + ' ' + p.words; p.size = null; } }
+    const exactLocal = hits.length > 0;
     // nothing matched: drop the word that blocks a match (e.g. "toast with butter" -> "toast")
     for (let tries = 0; !hits.length && tries < 2; tries++) {
       const w = qTokens(p.words); if (w.length < 2) break;
@@ -861,17 +932,38 @@ function parseAndShow(text) {
       hits = bestH; p.words = bestW;
     }
     const food = hits.length ? getFood(hits[0].id) : null;
-    const it = {heard: part, p, food, alts: hits.slice(1).map(h => h.id)};
+    const needOnline = !exactLocal && qTokens(origWords).length >= 2 && navigator.onLine !== false;
+    const it = {heard: part, p, origWords, food, alts: hits.slice(1).map(h => h.id), onlineAlts: [], checking: needOnline};
     if (food) [it.ui, it.amt] = chooseUnit(food, p);
     return it;
   });
   renderSpeak();
+  // Automatically check online branded database for items where local bank had to drop words (likely a brand name!)
+  spItems.forEach(it => {
+    if (!it.checking) return;
+    searchBrandsOnline(it.origWords, 8).then(online => {
+      if (gen !== spGen || !spItems.includes(it)) return;
+      it.checking = false;
+      it.onlineAlts = online;
+      const qt = qTokens(it.origWords);
+      const best = online[0];
+      // Require strong match: first word (brand) matched + majority of spoken tokens
+      const firstHit = best && tokz(best.name).some(nt => tokMatch(qt[0], nt));
+      if (best && firstHit && best._hit >= Math.ceil(qt.length * 0.6)) {
+        it.food = best;
+        [it.ui, it.amt] = chooseUnit(best, it.p);
+      }
+      renderSpeak();
+    }).catch(() => { if (gen === spGen) { it.checking = false; renderSpeak(); } });
+  });
 }
 function renderSpeak() {
   $('spResults').innerHTML = spItems.length ? '<h3>Here’s what I found</h3>' + spItems.map((it, i) => {
-    if (!it.food) return `<div class="spr miss" data-i="${i}"><div class="top2"><div><div class="heard">“${esc(it.heard)}”</div><div class="fname">No match found</div></div><button class="chg" data-chg="${i}">Search</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div></div>`;
+    const chk = it.checking ? ' <span class="badge b2">Checking brands…</span>' : '';
+    const br = it.food && (it.food.src === 'brand' || it.food.src === 'off' || it.food.src === 'usda') ? '<span class="badge b3">Brand</span>' : '';
+    if (!it.food) return `<div class="spr miss" data-i="${i}"><div class="top2"><div><div class="heard">“${esc(it.heard)}”${chk}</div><div class="fname">${it.checking ? 'Searching brands…' : 'No match found'}</div></div><button class="chg" data-chg="${i}">Search</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div></div>`;
     const n = calc(it.food, it.amt, it.ui);
-    return `<div class="spr" data-i="${i}"><div class="top2"><div><div class="heard">“${esc(it.heard)}”</div><div class="fname">${esc(it.food.name)}</div></div><button class="chg" data-chg="${i}">Change</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div>
+    return `<div class="spr" data-i="${i}"><div class="top2"><div><div class="heard">“${esc(it.heard)}”${chk}</div><div class="fname">${br}${esc(it.food.name)}</div></div><button class="chg" data-chg="${i}">Change</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div>
       <div class="ctl"><input type="number" inputmode="decimal" step="any" value="${r1(it.amt)}" data-amt="${i}" aria-label="Amount"><select data-u="${i}" aria-label="Unit">${it.food.units.map((u, j) => `<option value="${j}"${j === it.ui ? ' selected' : ''}>${esc(u[0])}${u[1] && u[0] !== 'g' && u[0] !== 'oz' ? ` (${r0(u[1])} g)` : ''}</option>`).join('')}</select><span class="kc" id="spk${i}">${r0(n.kcal)} kcal</span></div></div>`;
   }).join('') : '';
   const ok = spItems.some(x => x.food);
@@ -891,32 +983,63 @@ $('spResults').addEventListener('click', e => {
   if (b.dataset.chg != null) openPick(+b.dataset.chg);
 });
 $('spLog').onclick = () => {
-  const meal = $('spMeal').value, list = spItems.filter(x => x.food && x.amt > 0).map(x => makeEntry(x.food, x.amt, x.ui, meal));
-  if (!list.length) return;
+  const meal = $('spMeal').value, chosen = spItems.filter(x => x.food && x.amt > 0);
+  if (!chosen.length) return;
+  // Save any online branded foods into My foods so future voice/search lookups work instantly offline
+  let savedNew = false;
+  chosen.forEach(x => {
+    const f = x.food;
+    if (f.id[0] === 'c' && !S.myFoods.some(m => m.id === f.id)) {
+      const { _sc, _hit, ...clean } = f;
+      S.myFoods.push(clean); savedNew = true;
+    }
+  });
+  if (savedNew) save('myFoods');
+  const list = chosen.map(x => makeEntry(x.food, x.amt, x.ui, meal));
   addEntries(list, `Added ${list.length} item${list.length > 1 ? 's' : ''} to ${meal}`); hideAll();
 };
 
 // pick a different match
-let pkIdx = -1, pkMode = 'speak';
+let pkIdx = -1, pkMode = 'speak', pkOnline = [];
 function openPick(i) {
   pkIdx = i; pkMode = 'speak'; const it = spItems[i];
-  $('pkTitle').textContent = 'Choose the right food'; $('pkQ').placeholder = 'Search foods'; $('pkQ').inputMode = 'search'; $('pkQ').value = it.p.words; renderPick(); show('shPick');
+  pkOnline = it.onlineAlts || [];
+  $('pkTitle').textContent = 'Choose the right food'; $('pkQ').placeholder = 'Search foods or brands'; $('pkQ').inputMode = 'search'; $('pkQ').value = it.origWords || it.p.words; renderPick(); show('shPick');
 }
 function renderPick() {
-  if (pkMode === 'code') return;
-  const ids = search($('pkQ').value, 'all', 30).map(x => x.id);
-  $('pkList').innerHTML = ids.map(id => foodRow(getFood(id))).join('') || '<p class="hint">No matches.</p>';
+  if (pkMode === 'code') { $('pkOffBtn').hidden = true; return; }
+  const q = $('pkQ').value.trim();
+  const ids = search(q, 'all', 30).map(x => x.id);
+  const onHtml = pkOnline.length ? '<p class="hint">Packaged brands online:</p>' + pkOnline.map((f, i) => foodRow(f, ` data-pkon="${i}"`)).join('') + (ids.length ? '<p class="hint">From the food bank:</p>' : '') : '';
+  $('pkList').innerHTML = onHtml + (ids.map(id => foodRow(getFood(id))).join('') || (!pkOnline.length ? '<p class="hint">No matches in the local food bank. Tap below to search packaged brands online.</p>' : ''));
+  $('pkOffBtn').hidden = !q;
 }
+$('pkOffBtn').onclick = async () => {
+  const q = $('pkQ').value.trim(); if (!q) return;
+  $('pkOffBtn').disabled = true; $('pkOffBtn').textContent = 'Searching brands online…';
+  try {
+    pkOnline = await searchBrandsOnline(q, 12);
+    if (!pkOnline.length) toast('No online brand matches found.');
+    renderPick();
+  } catch { toast('Couldn’t reach the brand database. Are you online?'); }
+  $('pkOffBtn').disabled = false; $('pkOffBtn').textContent = 'Search packaged brands online';
+};
 async function submitBarcode() {
   const code = $('pkQ').value.replace(/\D/g, ''); if (code.length < 8) return toast('Enter the full barcode number');
   $('pkList').innerHTML = '<p class="hint">Looking it up…</p>';
   let food = null; try { food = await lookupCode(code); } catch { $('pkList').innerHTML = '<button class="btn" id="pkGo">Look it up</button>'; return toast('You’re offline.'); }
   hide('shPick'); if (food) openFood(food); else openCustom({code});
 }
-$('pkQ').oninput = () => { clearTimeout(srT); srT = setTimeout(renderPick, 120); };
+$('pkQ').oninput = () => { pkOnline = []; clearTimeout(srT); srT = setTimeout(renderPick, 120); };
 $('pkQ').addEventListener('keydown', e => { if (e.key === 'Enter' && pkMode === 'code') { e.preventDefault(); submitBarcode(); } });
 $('pkList').onclick = async e => {
   if (e.target.id === 'pkGo') return submitBarcode();
+  const ob = e.target.closest('[data-pkon]');
+  if (ob) {
+    const it = spItems[pkIdx], food = pkOnline[+ob.dataset.pkon];
+    it.food = food; [it.ui, it.amt] = chooseUnit(food, it.p);
+    hide('shPick'); renderSpeak(); return;
+  }
   const b = e.target.closest('[data-fid]'); if (!b) return;
   const it = spItems[pkIdx], food = getFood(b.dataset.fid); it.food = food; [it.ui, it.amt] = chooseUnit(food, it.p);
   hide('shPick'); renderSpeak();

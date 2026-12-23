@@ -1,6 +1,6 @@
 // Bite offline cache. Loads the newest files when online and falls back to the saved copy offline.
 // Bump VERSION whenever app files change.
-const VERSION = 'bite-v9';
+const VERSION = 'bite-v10';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'vendor/zxing.min.js', 'data/foods.json', 'data/recipes.json', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {
   // cache: 'reload' skips the browser's own HTTP cache so a new version never saves old files
