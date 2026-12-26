@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '11';
+const APP_VERSION = '12';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -48,7 +48,7 @@ const S = {
   profile: ls.get('profile', null), plan: ls.get('plan', null),
   entries: ls.get('entries', []), water: ls.get('water', {}), myFoods: ls.get('myFoods', []),
   favs: ls.get('favs', []), rswaps: ls.get('rswaps', {}), dismissed: ls.get('dismissed', {}),
-  avoid: ls.get('avoid', []), usdaKey: ls.get('usdaKey', ''), uses: ls.get('uses', {}),
+  avoid: ls.get('avoid', []), usdaKey: ls.get('usdaKey', ''), geminiKey: ls.get('geminiKey', ''), uses: ls.get('uses', {}),
   week: ls.get('week', []), made: ls.get('made', []), nope: ls.get('nope', []), groc: {done: {}, extra: [], gone: {}, ...ls.get('groc', {})},
 };
 function save(...keys) { (keys.length ? keys : Object.keys(S)).forEach(k => ls.set(k, S[k])); }
@@ -97,7 +97,7 @@ function calc(food, amt, ui) {
   return o;
 }
 const gIdx = f => f.units.findIndex(u => u[0] === 'g');
-const srcLabel = s => ({found:'USDA Foundation', fndds:'USDA FNDDS', sr:'USDA SR Legacy', chain:'Restaurant', brand:'Brand', label:'Product label', custom:'My food', off:'Open Food Facts', usda:'USDA Branded'}[s] || '');
+const srcLabel = s => ({found:'USDA Foundation', fndds:'USDA FNDDS', sr:'USDA SR Legacy', chain:'Restaurant', brand:'Brand', label:'Product label', custom:'My food', off:'Open Food Facts', usda:'USDA Branded', ai:'AI estimate'}[s] || '');
 
 // ---------------------------------------------------------------- search
 let IDX = [];
@@ -107,7 +107,7 @@ const tokz = s => s.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9%]+/).fi
 const GENERIC = /^(fish|soft drink|beverages|crustaceans|mollusks|cereals ready-to-eat|candies|spices|game meat|alcoholic beverage)$/i;
 const DRIED = new Set(['dried','dehydrated','powder','dry','freeze','flour','frozen','canned','concentrate','unprepared','uncooked','unbaked','dough','mix','refrigerated']);
 const PRODUCE = /fruit|vegetable|banana|apple|citrus|berr|melon|grape|peach|pear|tomato|lettuce|potato|onion|pepper/i;
-const BRAND_ALIASES = {strips:['fingers','tenders'], tenders:['fingers','strips'], fingers:['strips','tenders'], chunks:['bites','nuggets'], bites:['chunks','nuggets'], nuggets:['bites','chunks'], filets:['fillets'], fillets:['filets'], tortillas:['wraps'], tortilla:['wrap']};
+const BRAND_ALIASES = {strips:['fingers','tenders'], tenders:['fingers','strips'], fingers:['strips','tenders'], tendies:['tenders','strips','fingers'], chunks:['bites','nuggets'], bites:['chunks','nuggets'], nuggets:['bites','chunks'], nugs:['nuggets','bites','chunks'], filets:['fillets'], fillets:['filets'], tortillas:['wraps'], tortilla:['wrap']};
 function buildIndex() {
   IDX = BANK.map(r => {
     const n = r[0].toLowerCase(), parts = n.split(',');
@@ -202,7 +202,7 @@ async function fetchJSON(url, onBytes) {
 async function boot() {
   try {
     const [fb, rc] = await Promise.all([
-      fetchJSON('data/foods.json', n => { $('bootBar').style.width = Math.min(95, n / 2.7e6 * 95) + '%'; $('bootTxt').textContent = `Loading your food bank… ${(n / 1e6).toFixed(1)} MB`; }),
+      fetchJSON('data/foods.json', n => { $('bootBar').style.width = Math.min(95, n / 2.6e6 * 95) + '%'; $('bootTxt').textContent = `Loading your food bank… ${(n / 1e6).toFixed(1)} MB`; }),
       fetchJSON('data/recipes.json')]);
     BANK = fb.foods; RECIPES = rc.recipes; S.favs = S.favs.filter(id => RECIPES.some(r => r.id === id)); SWAPS = rc.swaps; KEYWORDS = rc.keywords.map(([p, c]) => [new RegExp(p, 'i'), c]);
     buildIndex();
@@ -387,15 +387,16 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-clos
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('scanner').hidden) closeScanner(); else hideTop(); } });
 
 // ---------------------------------------------------------------- search sheet
-let srFilter = 'all', srMeal = null;
+let srFilter = 'all', srMeal = null, srGen = 0, srOnlineT = null;
 function openSearch(meal) { srMeal = meal || null; $('q').value = ''; srFilter = 'all'; setChips(); renderSearch(); show('shSearch'); setTimeout(() => $('q').focus(), 320); }
 function setChips() { document.querySelectorAll('#srFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === srFilter)); }
 function foodRow(f, extra = '') {
   const [ui, amt] = defaultUnit(f), u = f.units[ui], n = calc(f, amt, ui);
-  const b = f.src === 'chain' ? '<span class="badge">Restaurant</span>' : f.src === 'brand' ? '<span class="badge b3">Brand</span>' : f.id[0] === 'c' ? `<span class="badge b2">${f.src === 'off' || f.src === 'usda' ? 'Brand' : 'Mine'}</span>` : '';
+  const b = f.src === 'ai' ? '<span class="badge b4">AI est.</span>' : f.src === 'chain' ? '<span class="badge">Restaurant</span>' : f.src === 'brand' || f.src === 'off' || f.src === 'usda' ? '<span class="badge b3">Brand</span>' : f.id[0] === 'c' ? '<span class="badge b2">Mine</span>' : '';
   return `<button class="res" data-fid="${esc(f.id)}"${extra}><div class="n"><div>${b}${esc(f.name)}</div><small>${amt} ${esc(u[0])}${u[1] && u[0] !== 'g' ? ` (${r0(u[1])} g)` : ''} · P ${r1(n.p)} · C ${r1(n.c)} · F ${r1(n.f)}</small></div><span class="kc">${r0(n.kcal)} kcal</span></button>`;
 }
 function renderSearch() {
+  const gen = ++srGen; clearTimeout(srOnlineT);
   const q = $('q').value.trim();
   let ids;
   if (srFilter === 'recent') {
@@ -404,11 +405,40 @@ function renderSearch() {
     if (q) { const qt = qTokens(q); ids = ids.filter(id => scoreTokens(qt, tokz(getFood(id).name), 99) != null); }
     ids = ids.slice(0, 40);
   } else if (!q && srFilter === 'all') {
-    $('srList').innerHTML = '<p class="hint">Type a food, brand or restaurant item, like “greek yogurt”, “big mac” or “chipotle chicken”.</p>';
+    $('srList').innerHTML = '<p class="hint">Type a food, brand or restaurant item, like “just bare chicken”, “fairlife”, “big mac” or “greek yogurt”.</p>';
     $('offBtn').hidden = true; return;
   } else ids = search(q, srFilter).map(x => x.id);
-  $('srList').innerHTML = ids.length ? ids.map(id => foodRow(getFood(id))).join('') : `<p class="hint">${q ? 'No matches in the food bank.' : 'Nothing here yet.'}</p>`;
-  $('offBtn').hidden = !q || srFilter === 'mine' || srFilter === 'recent';
+  const localFoods = ids.map(id => getFood(id)).filter(Boolean);
+  $('srList').innerHTML = localFoods.length ? localFoods.map(f => foodRow(f)).join('') : `<p class="hint" id="srEmpty">${q ? 'Searching packaged brands online…' : 'Nothing here yet.'}</p>`;
+  const canOnline = q.length >= 3 && (srFilter === 'all' || srFilter === 'brand') && navigator.onLine !== false;
+  $('offBtn').hidden = !q || srFilter === 'mine' || srFilter === 'recent' || srFilter === 'chain';
+  if (!canOnline) {
+    const emp = $('srEmpty');
+    if (emp && q) emp.textContent = 'No matches in the food bank.';
+    return;
+  }
+  const localKeys = new Set(localFoods.map(f => f.name.toLowerCase().replace(/[^a-z0-9]/g, '')));
+  if (localFoods.length) $('srList').insertAdjacentHTML('beforeend', '<div class="offwrap"><p class="hint">Checking 3M+ packaged brands online…</p></div>');
+  srOnlineT = setTimeout(async () => {
+    try {
+      const foods = (await searchBrandsOnline(q, 12)).filter(f => !localKeys.has(f.name.toLowerCase().replace(/[^a-z0-9]/g, '')));
+      if (gen !== srGen) return;
+      window._off = foods;
+      $('srList').querySelector('.offwrap')?.remove();
+      $('srEmpty')?.remove();
+      if (foods.length) {
+        const html = `<div class="offwrap"><p class="hint">Packaged brands online (tap to view and save):</p>${foods.map((f, i) => foodRow(f, ` data-off="${i}"`)).join('')}${localFoods.length && localFoods.length < 3 ? '<p class="hint">From the food bank:</p>' : ''}</div>`;
+        $('srList').insertAdjacentHTML(localFoods.length < 3 ? 'afterbegin' : 'beforeend', html);
+      } else if (!localFoods.length) {
+        $('srList').innerHTML = '<p class="hint">No matches found locally or online. Tap below to create a custom food from the label.</p>';
+      }
+    } catch {
+      if (gen !== srGen) return;
+      $('srList').querySelector('.offwrap')?.remove();
+      const emp = $('srEmpty');
+      if (emp) emp.textContent = 'No matches in the local food bank (offline).';
+    }
+  }, 420);
 }
 let srT;
 $('q').oninput = () => { clearTimeout(srT); srT = setTimeout(renderSearch, 120); };
@@ -416,14 +446,16 @@ $('srFilter').onclick = e => { const b = e.target.closest('button'); if (!b) ret
 $('srList').onclick = e => { const b = e.target.closest('[data-fid]'); if (b) openFood(getFood(b.dataset.fid)); };
 $('newFoodBtn').onclick = () => openCustom({name: $('q').value.trim()});
 
-// online search for packaged products (Open Food Facts Search + USDA Branded fallback)
+// manual online search trigger (useful for 2-char brands or retry)
 $('offBtn').onclick = async () => {
   const q = $('q').value.trim(); if (!q) return;
+  clearTimeout(srOnlineT);
   $('offBtn').disabled = true; $('offBtn').textContent = 'Searching brands online…';
   try {
     const foods = await searchBrandsOnline(q, 16);
     window._off = foods;
     $('srList').querySelector('.offwrap')?.remove();
+    $('srEmpty')?.remove();
     const html = foods.length ? `<p class="hint">Packaged brands online (tap to view and save):</p>` + foods.map((f, i) => foodRow(f, ` data-off="${i}"`)).join('') + '<p class="hint">From the food bank:</p>' : '<p class="hint">Nothing found online either. You can create a custom food from the label.</p>';
     $('srList').insertAdjacentHTML('afterbegin', `<div class="offwrap">${html}</div>`);
   } catch { toast('Couldn’t reach the brand database. Are you online?'); }
@@ -605,6 +637,135 @@ async function lookupCode(code) {
   try { return await usdaLookup(code); } catch { return null; }
 }
 
+// ---------------------------------------------------------------- Gemini AI (photo & speech)
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite'];
+async function callGemini(parts, maxTokens = 1400) {
+  const key = (S.geminiKey || '').trim();
+  if (!key) throw new Error('Add your free Gemini API key in Settings first.');
+  if (navigator.onLine === false) throw new Error('You’re offline. AI estimation needs an internet connection.');
+  let lastErr = 'Couldn’t reach Gemini right now.';
+  for (const model of GEMINI_MODELS) {
+    let res;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          contents: [{parts}],
+          generationConfig: {responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: maxTokens}
+        })
+      });
+    } catch { lastErr = 'Network error reaching Gemini. Check your connection.'; continue; }
+    if (res.status === 404) { lastErr = `Model ${model} unavailable.`; continue; }
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      let msg = ''; try { msg = (await res.json()).error?.message || ''; } catch {}
+      if (/api key|permission|unauthorized|invalid/i.test(msg) || res.status !== 400) {
+        throw new Error('Invalid Gemini API key. Double-check it in Settings.');
+      }
+      lastErr = msg || `Gemini rejected the request (${res.status}).`; continue;
+    }
+    if (res.status === 429) throw new Error('Gemini free rate limit reached — wait a few seconds and try again.');
+    if (!res.ok) { lastErr = `Gemini error (${res.status}).`; continue; }
+    const data = await res.json();
+    const raw = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim();
+    if (!raw) { lastErr = 'Gemini returned an empty response.'; continue; }
+    const clean = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    try { return JSON.parse(clean); } catch {
+      const m = clean.match(/\{[\s\S]*\}/);
+      if (m) return JSON.parse(m[0]);
+      lastErr = 'Couldn’t read Gemini’s response. Try again.';
+    }
+  }
+  throw new Error(lastErr);
+}
+function aiFoodObj(item) {
+  const brand = String(item.brand || '').trim();
+  const baseName = String(item.name || 'Meal item').trim();
+  const dup = brand && baseName.toLowerCase().includes(brand.toLowerCase().split(' ')[0]);
+  const name = [dup ? '' : brand, baseName].filter(Boolean).join(' ').trim();
+  const amt = Math.max(0.1, +item.amount || 1);
+  const g = +item.grams > 0 ? +item.grams : 0;
+  const uRaw = String(item.unit || 'serving').trim().replace(/^1\s+/, '') || 'serving';
+  const nutMap = {
+    kcal: Math.max(0, +item.kcal || 0),
+    p: Math.max(0, +item.p || 0),
+    c: Math.max(0, +item.c || 0),
+    f: Math.max(0, +item.f || 0),
+    fib: item.fib != null && Number.isFinite(+item.fib) ? Math.max(0, +item.fib) : null,
+    sfat: item.sfat != null && Number.isFinite(+item.sfat) ? Math.max(0, +item.sfat) : null,
+    na: item.na != null && Number.isFinite(+item.na) ? Math.max(0, +item.na) : null
+  };
+  const id = 'c_ai_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  if (g > 0) {
+    const scale = 100 / g;
+    const v = NUT.map(k => nutMap[k] == null ? null : Math.round(nutMap[k] * scale * 100) / 100);
+    const ul = uRaw.toLowerCase();
+    if (ul === 'g' || ul === 'gram' || ul === 'grams') {
+      return {food: {id, name, src: 'ai', per: '100g', v, units: [['g', 1], ['oz', 28.35]]}, ui: 0, amt: Math.round(g)};
+    }
+    if (ul === 'oz' || ul === 'ounce' || ul === 'ounces') {
+      return {food: {id, name, src: 'ai', per: '100g', v, units: [['oz', 28.35], ['g', 1]]}, ui: 0, amt: r1(g / 28.35)};
+    }
+    const perUnit = Math.max(1, Math.round(g / amt * 10) / 10);
+    return {food: {id, name, src: 'ai', per: '100g', v, units: [[uRaw, perUnit], ['g', 1], ['oz', 28.35]]}, ui: 0, amt: r1(amt)};
+  }
+  const scale = 1 / amt;
+  const v = NUT.map(k => nutMap[k] == null ? null : Math.round(nutMap[k] * scale * 100) / 100);
+  return {food: {id, name, src: 'ai', per: 'item', v, units: [[uRaw, null]]}, ui: 0, amt: r1(amt)};
+}
+function matchAiItem(item, fromPhoto = false) {
+  const brand = String(item.brand || '').trim();
+  const baseName = String(item.name || '').trim();
+  const q = [brand, baseName].filter(Boolean).join(' ').trim();
+  const estG = +item.grams > 0 ? +item.grams : 0;
+  const parsedPart = parsePart(`${+item.amount || 1} ${item.unit || ''} ${q}`.trim());
+  const hits = q ? search(q, 'all', 5) : [];
+  let matched = null;
+  if (hits.length) {
+    const top = getFood(hits[0].id);
+    if (top) {
+      const topT = tokz(top.name);
+      const brandOk = !brand || qTokens(brand).every(bt => topT.some(nt => tokMatch(bt, nt)));
+      const strong = brand ? (brandOk && hits[0].sc >= 1.0) : (hits[0].sc >= (fromPhoto ? 2.2 : 1.2));
+      if (strong) matched = top;
+    }
+  }
+  if (matched) {
+    let [ui, amt] = chooseUnit(matched, parsedPart);
+    // For photo estimates, prefer the visually estimated grams if the chosen household unit differs wildly (>45%)
+    if (fromPhoto && estG > 0 && matched.per === '100g') {
+      const chosenG = calc(matched, amt, ui).g || 0;
+      if (!chosenG || Math.abs(chosenG - estG) / estG > 0.45) {
+        const gi = gIdx(matched);
+        if (gi >= 0) { ui = gi; amt = Math.round(estG); }
+      }
+    }
+    return {
+      heard: String(item.heard || q || baseName),
+      origWords: q || baseName,
+      p: parsedPart,
+      food: matched,
+      ui, amt, estG,
+      note: item.note || '',
+      alts: hits.slice(1).map(h => h.id),
+      onlineAlts: [],
+      checking: false
+    };
+  }
+  const ai = aiFoodObj(item);
+  return {
+    heard: String(item.heard || q || baseName),
+    origWords: q || baseName,
+    p: parsedPart,
+    food: ai.food,
+    ui: ai.ui, amt: ai.amt, estG,
+    note: item.note || '',
+    alts: hits.slice(0, 4).map(h => h.id),
+    onlineAlts: [],
+    checking: !!brand && navigator.onLine !== false
+  };
+}
+
 // ---------------------------------------------------------------- live scanner
 let reader = null, scanning = false, actx = null;
 function beep() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1100; g.gain.value = .15; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + .12); } catch {} }
@@ -643,6 +804,7 @@ async function onCode(code) {
   else openCustom({code});
 }
 $('scanClose').onclick = closeScanner;
+$('scanPhoto').onclick = () => { closeScanner(); openPhoto(); };
 $('scanType').onclick = () => {
   closeScanner(); show('shPick'); $('pkTitle').textContent = 'Enter a barcode'; $('pkQ').value = ''; $('pkQ').placeholder = 'Enter barcode number'; $('pkQ').inputMode = 'numeric'; pkMode = 'code';
   $('pkList').innerHTML = '<button class="btn" id="pkGo">Look it up</button>';
@@ -781,25 +943,56 @@ $('spClear').onclick = () => { $('spText').value = ''; clearSpeakResults(); $('s
 const NUMW = {a:1,an:1,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90,half:.5,quarter:.25,third:1/3,couple:2,few:3,dozen:12,single:1,double:2};
 const UNITS = [
   [/^(g|gram|grams)$/, 'g', 1], [/^(kg|kilo|kilos|kilograms?)$/, 'g', 1000], [/^(oz|ounce|ounces)$/, 'oz', 28.35], [/^(lb|lbs|pound|pounds)$/, 'g', 453.6],
-  [/^(ml|milliliters?)$/, 'g', 1], [/^(cups?)$/, 'cup'], [/^(tbsp|tablespoons?|tbs)$/, 'tbsp'], [/^(tsp|teaspoons?)$/, 'tsp'],
-  [/^(slices?)$/, 'slice'], [/^(pieces?|pcs?)$/, 'piece'], [/^(bowls?)$/, 'cup', 0, 1.5], [/^(cans?)$/, 'can'], [/^(scoops?)$/, 'scoop'],
+  [/^(ml|milliliters?)$/, 'g', 1], [/^(cups?)$/, 'cup'], [/^(tbsp|tablespoons?|tbs|spoonfuls?)$/, 'tbsp'], [/^(tsp|teaspoons?)$/, 'tsp'],
+  [/^(slices?)$/, 'slice'], [/^(pieces?|pcs?|nuggets?|bites?|chunks?)$/, 'piece'], [/^(bowls?)$/, 'cup', 0, 1.5], [/^(cans?)$/, 'can'], [/^(scoops?)$/, 'scoop'],
   [/^(servings?|portions?)$/, 'serving'], [/^(bars?)$/, 'bar'], [/^(handfuls?)$/, 'g', 30], [/^(glass|glasses)$/, 'cup', 0, 1], [/^(mugs?)$/, 'cup', 0, 1.25],
-  [/^(bottles?)$/, 'bottle'], [/^(bags?)$/, 'bag'], [/^(containers?)$/, 'container'], [/^(pouch|pouches)$/, 'pouch'], [/^(pints?)$/, 'cup', 0, 2],
+  [/^(bottles?)$/, 'bottle'], [/^(bags?)$/, 'bag'], [/^(containers?|tubs?)$/, 'container'], [/^(pouch|pouches)$/, 'pouch'], [/^(pints?)$/, 'cup', 0, 2],
   [/^(links?)$/, 'link'], [/^(wings?)$/, 'wing'], [/^(thighs?)$/, 'thigh'], [/^(drumsticks?)$/, 'drumstick'], [/^(cloves?)$/, 'clove'],
-  [/^(fillets?)$/, 'fillet'], [/^(patty|patties)$/, 'patty'], [/^(strips?)$/, 'slice'], [/^(sticks?)$/, 'stick'], [/^(breasts?)$/, 'breast'], [/^(packets?|packs?)$/, 'packet']];
+  [/^(fillets?|filets?)$/, 'fillet'], [/^(patty|patties)$/, 'patty'], [/^(strips?|tenders?|fingers?)$/, 'strip'], [/^(sticks?)$/, 'stick'], [/^(breasts?)$/, 'breast'], [/^(packets?|packs?)$/, 'packet']];
 const UNIT_RE = {
   tbsp: /\b(tbsp|tablespoon)/i, tsp: /\b(tsp|teaspoon)/i, cup: /\bcups?\b/i, slice: /\bslices?\b/i,
-  piece: /\bpieces?\b/i, can: /\bcans?\b/i, bottle: /\bbottles?\b/i, container: /\bcontainers?\b/i,
+  strip: /\b(strips?|tenders?|fingers?)\b/i, piece: /\b(pieces?|nuggets?|bites?|chunks?)\b/i,
+  can: /\bcans?\b/i, bottle: /\bbottles?\b/i, container: /\bcontainers?\b/i,
   bag: /\bbags?\b/i, pouch: /\bpouch/i, bar: /\bbars?\b/i, scoop: /\bscoops?\b/i,
-  fillet: /\bfillets?\b/i, patty: /\bpatt(y|ies)\b/i, stick: /\bsticks?\b/i, breast: /\bbreasts?\b/i,
+  fillet: /\b(fillets?|filets?)\b/i, patty: /\bpatt(y|ies)\b/i, stick: /\bsticks?\b/i, breast: /\bbreasts?\b/i,
   packet: /\bpackets?\b/i, link: /\blinks?\b/i, wing: /\bwings?\b/i, thigh: /\bthighs?\b/i,
   drumstick: /\bdrumsticks?\b/i, clove: /\bcloves?\b/i, serving: /\bservings?\b/i,
 };
 const SIZES = /^(small|medium|large|extra|jumbo|regular|big)$/;
-const FALLBACK_G = {cup: 200, tbsp: 15, tsp: 5, slice: 30, piece: 40, can: 340, bottle: 355, container: 170, bag: 30, pouch: 85, scoop: 30, serving: 100, bar: 45, fillet: 140, patty: 110, stick: 10, breast: 170, packet: 30, link: 35, wing: 35, thigh: 115, drumstick: 95, clove: 3};
-const PROTECT = ['mac and cheese','macaroni and cheese','peanut butter and jelly','salt and pepper','sweet and sour','rice and beans','fish and chips','half and half','bacon egg and cheese','bacon, egg and cheese','ham and cheese','chips and salsa','biscuits and gravy','pork and beans','spaghetti and meatballs','chicken and rice','franks and beans','cookies and cream','beans and rice'];
+const FALLBACK_G = {cup: 200, tbsp: 15, tsp: 5, slice: 30, strip: 30, piece: 40, can: 340, bottle: 355, container: 170, bag: 30, pouch: 85, scoop: 30, serving: 100, bar: 45, fillet: 140, patty: 110, stick: 10, breast: 170, packet: 30, link: 35, wing: 35, thigh: 115, drumstick: 95, clove: 3};
+const PROTECT = ['mac and cheese','macaroni and cheese','peanut butter and jelly','salt and pepper','sweet and sour','rice and beans','fish and chips','half and half','bacon egg and cheese','bacon, egg and cheese','ham and cheese','chips and salsa','biscuits and gravy','pork and beans','spaghetti and meatballs','chicken and rice','franks and beans','cookies and cream','beans and rice','steak and eggs'];
+const SPOKEN_FIX = [
+  [/\bjust\s+bear\b/g, 'just bare'],
+  [/\bfair\s+life\b/g, 'fairlife'],
+  [/\bchick\s+filet\b|\bchick\s+fil\s+a\b|\bchick\s+fill\s+a\b/g, 'chick-fil-a'],
+  [/\boil\s+coast\b|\boy\s+cose\b|\boykos\b/g, 'oikos'],
+  [/\bshow\s+bonnie\b|\bcho\s+bonnie\b/g, 'chobani'],
+  [/\bfoggy\b(?=\s+(?:greek|yogurt|total|0%|2%|5%))/g, 'fage'],
+  [/\bdaves?\s+killer\b/g, "dave's killer"],
+  [/\btrader\s+joes?\b/g, "trader joe's"],
+  [/\bboars?\s+head\b/g, "boar's head"],
+  [/\bsweet\s+baby\s+rays?\b/g, "sweet baby ray's"],
+  [/\bg\s+hues\b|\bg\s+huge\b/g, 'g hughes'],
+  [/\bpb\s+2\b|\bpb\s+two\b/g, 'pb2'],
+  [/\bcheez\s+its?\b|\bcheese\s+its?\b/g, 'cheez-it'],
+  [/\bkirk\s+land\b/g, 'kirkland'],
+  [/\bwegman'?s\b/g, 'wegmans'],
+  [/\breal\s+good\b/g, 'realgood'],
+  [/\bkodiak\s+cakes?\b/g, 'kodiak'],
+  [/\bcoca\s+cola\b/g, 'coca-cola'],
+  [/\bmcdonalds\b/g, "mcdonald's"],
+  [/\bcooked\s+(?:in|with)\s+/g, ', '],
+  [/\bmade\s+with\s+/g, ', '],
+  [/\bserved\s+with\s+/g, ', '],
+  [/\bwashed\s+down\s+with\s+/g, ', '],
+  [/\ba\s+side\s+of\s+/g, ', '],
+  [/\bon\s+the\s+side\b/g, ' '],
+  [/\bheaping\s+/g, ''],
+  [/\b(over\s+easy|sunny\s+side\s+up|medium\s+rare|well\s+done)\b/g, ' ']
+];
 function normSpoken(s) {
   const numVal = w => /^\d+(\.\d+)?$/.test(w) ? +w : (NUMW[w] ?? null);
+  SPOKEN_FIX.forEach(([re, rep]) => { s = s.replace(re, rep); });
   // spoken percent milk: "two percent milk" -> "2% milk"
   s = s.replace(/\b(one|two|1|2)\s+percent\b/g, (_, n) => (n === 'one' || n === '1' ? '1%' : '2%'));
   s = s.replace(/\bfluid\s+ounces?\b|\bfl\.?\s*oz\b/g, 'oz');
@@ -809,7 +1002,7 @@ function normSpoken(s) {
   s = s.replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/g,
     (_, tens, ones) => String(NUMW[tens] + NUMW[ones]));
   // "a cup and a half of pasta" -> "1.5 cup of pasta" (must run before splitting on "and")
-  const uWords = 'cups?|tablespoons?|tbsp|teaspoons?|tsp|ounces?|oz|pounds?|lbs?|slices?|pieces?|bowls?|cans?|glasses?|mugs?|scoops?|bars?|bottles?';
+  const uWords = 'cups?|tablespoons?|tbsp|teaspoons?|tsp|ounces?|oz|pounds?|lbs?|slices?|pieces?|strips?|tenders?|fingers?|bowls?|cans?|glasses?|mugs?|scoops?|bars?|bottles?';
   s = s.replace(new RegExp(`\\b(a|an|one|two|three|four|\\d+)\\s+(${uWords})\\s+and\\s+(?:a|one)\\s+(half|quarter|third)\\b`, 'g'),
     (_, n, u, fr) => `${(numVal(n) || 1) + NUMW[fr]} ${u}`);
   // "one and a half", "2 and a quarter", "two and three quarters"
@@ -825,7 +1018,7 @@ function splitFoods(t) {
   let s = ' ' + t.toLowerCase().replace(/[“”"?!]/g, ' ') + ' ';
   let meal = null;
   const mm = s.match(/\bfor (breakfast|lunch|dinner|a snack|snack)\b/); if (mm) meal = mm[1].includes('snack') ? 'Snacks' : mm[1][0].toUpperCase() + mm[1].slice(1);
-  s = s.replace(/\b(for (breakfast|lunch|dinner|a snack|snack)|this morning|tonight|today|earlier|i (just )?(had|ate)|i've had|we had|then|also|like|about|around|approximately|roughly|maybe|um+|uh+)\b/g, ' ');
+  s = s.replace(/\b(for (breakfast|lunch|dinner|a snack|snack)|this morning|tonight|today|earlier|i(?:'m| am) having|i (?:just )?(?:had|ate|drank|finished|grabbed|picked up)|i've had|we had|ended up having|just (?:had|ate)|after that|and then|then|also|like|about|around|approximately|roughly|maybe|um+|uh+)\b/g, ' ');
   PROTECT.forEach(p => { s = s.replace(new RegExp('\\b' + p.replace(/,/g, ',?') + '\\b', 'g'), p.replace(/,/g, '').replace(/ and /g, ' & ')); });
   s = normSpoken(s);
   return {meal, parts: s.split(/,|;|\.(?=\s|$)|\band\b|\bplus\b|\bwith\b|\balong with\b|\btopped with\b|\n/)
@@ -892,14 +1085,16 @@ function chooseUnit(food, p) {
       if (sc < bs) { bs = sc; b = i; } }); return b; };
     const uRe = UNIT_RE[p.unit] || new RegExp('\\b' + p.unit, 'i');
     let ix = plain(uRe);
-    if (ix < 0 && p.unit === 'slice') ix = has(/^piece\b/i);
+    if (ix < 0 && (p.unit === 'slice' || p.unit === 'strip')) ix = has(/\b(piece|strip|tender|finger)\b/i);
     if (ix >= 0) return [ix, p.amt * p.uMult];
     return [gi, p.amt * p.uMult * (FALLBACK_G[p.unit] || 100)];
   }
   if (p.size) { const ix = has(new RegExp('\\b' + (p.size === 'big' ? 'large' : p.size === 'regular' ? 'medium' : p.size), 'i')); if (ix >= 0) return [ix, p.amt]; }
-  // "2 eggs", "a banana": a unit named after the food itself
+  // "2 eggs", "4 just bare chicken fingers": a unit named after the food itself (or brand alias)
   const said = qTokens(p.words).map(sing);
-  const own = U.findIndex(u => u[1] && said.includes(sing(tokz(u[0])[0] || '')));
+  const saidEx = [...said];
+  said.forEach(w => { if (BRAND_ALIASES[w]) BRAND_ALIASES[w].forEach(a => saidEx.push(sing(a))); });
+  const own = U.findIndex(u => u[1] && tokz(u[0]).some(t => saidEx.includes(sing(t))));
   if (own >= 0) return [own, p.amt];
   // a bare count ("two scrambled eggs") means items, not cups: prefer a countable portion
   const VOL = /^(cup|tbsp|tsp|tablespoon|teaspoon|fl|oz|g|ml|quart|pint|liter|guideline)\b/i;
@@ -910,11 +1105,13 @@ function chooseUnit(food, p) {
   const [ix, a] = defaultUnit(food);
   return U[ix][0] === 'g' ? [ix, p.amt * a] : [ix, p.amt];
 }
-let spGen = 0;
+let spGen = 0, spAiState = '';
 function parseAndShow(text) {
   const gen = ++spGen;
   const {meal, parts} = splitFoods(text);
   if (meal) $('spMeal').value = meal;
+  const useAi = !!(S.geminiKey && navigator.onLine !== false && text.trim().length >= 4);
+  spAiState = useAi ? 'loading' : '';
   spItems = parts.map(part => {
     const p = parsePart(part);
     const origWords = p.words;
@@ -925,12 +1122,13 @@ function parseAndShow(text) {
     }
     if (p.size) { const h2 = search(p.size + ' ' + p.words, 'all', 6); if (h2.length && (!hits.length || h2[0].sc > hits[0].sc)) { hits = h2; p.words = p.size + ' ' + p.words; p.size = null; } }
     const exactLocal = hits.length > 0;
-    // nothing matched: drop the word that blocks a match (e.g. "toast with butter" -> "toast")
+    // nothing matched: drop blocking words (single drop, then tail-2 words for brand + food phrases)
     for (let tries = 0; !hits.length && tries < 2; tries++) {
       const w = qTokens(p.words); if (w.length < 2) break;
       let bestH = [], bestW = p.words;
       w.forEach((_, j) => { const ww = w.filter((__, k) => k !== j).join(' '), h = search(ww, 'all', 6); if (h.length && (!bestH.length || h[0].sc > bestH[0].sc)) { bestH = h; bestW = ww; } });
-      hits = bestH; p.words = bestW;
+      if (bestH.length) { hits = bestH; p.words = bestW; break; }
+      if (w.length > 2) { p.words = w.slice(1).join(' '); hits = search(p.words, 'all', 6); } else break;
     }
     const food = hits.length ? getFood(hits[0].id) : null;
     const needOnline = !exactLocal && qTokens(origWords).length >= 2 && navigator.onLine !== false;
@@ -939,29 +1137,54 @@ function parseAndShow(text) {
     return it;
   });
   renderSpeak();
-  // Automatically check online branded database for items where local bank had to drop words (likely a brand name!)
-  spItems.forEach(it => {
-    if (!it.checking) return;
-    searchBrandsOnline(it.origWords, 8).then(online => {
-      if (gen !== spGen || !spItems.includes(it)) return;
-      it.checking = false;
-      it.onlineAlts = online;
-      const qt = qTokens(it.origWords);
-      const best = online[0];
-      // Require strong match: first word (brand) matched + majority of spoken tokens
-      const firstHit = best && tokz(best.name).some(nt => tokMatch(qt[0], nt));
-      if (best && firstHit && best._hit >= Math.ceil(qt.length * 0.6)) {
-        it.food = best;
-        [it.ui, it.amt] = chooseUnit(best, it.p);
+  const checkOnlineFor = (items) => {
+    items.forEach(it => {
+      if (!it.checking) return;
+      searchBrandsOnline(it.origWords, 8).then(online => {
+        if (gen !== spGen || !spItems.includes(it)) return;
+        it.checking = false;
+        it.onlineAlts = online;
+        const qt = qTokens(it.origWords);
+        const best = online[0];
+        const firstHit = best && tokz(best.name).some(nt => tokMatch(qt[0], nt));
+        if (best && firstHit && best._hit >= Math.ceil(qt.length * 0.6)) {
+          it.food = best;
+          [it.ui, it.amt] = chooseUnit(best, it.p);
+        }
+        renderSpeak();
+      }).catch(() => { if (gen === spGen) { it.checking = false; renderSpeak(); } });
+    });
+  };
+  checkOnlineFor(spItems);
+  // Optional Gemini AI speech parser: understands conversational meals, misheard brand names, and realistic nutrition
+  if (useAi) {
+    const prompt = `Parse this spoken/typed meal log into individual foods with accurate US nutrition estimates. Fix obvious voice-dictation typos in brand names (e.g. "just bear" -> "Just Bare", "fair life" -> "Fairlife", "oil coast" -> "Oikos"). Return strict JSON:
+{"meal":"Breakfast"|"Lunch"|"Dinner"|"Snacks"|null,"items":[{"heard":"short phrase","brand":"brand name or empty string","name":"specific food name","amount":number,"unit":"natural unit like strip, cup, egg, bottle, tbsp, oz, g, serving","grams":estimated_total_grams_number,"kcal":total_calories,"p":protein_g,"c":carbs_g,"f":fat_g,"fib":fiber_g,"sfat":sat_fat_g,"na":sodium_mg}]}
+User said: ${JSON.stringify(text)}`;
+    callGemini([{text: prompt}], 1200).then(res => {
+      if (gen !== spGen) return;
+      if (res && Array.isArray(res.items) && res.items.length) {
+        if (!meal && res.meal && MEALS.includes(res.meal)) $('spMeal').value = res.meal;
+        spItems = res.items.map(it => matchAiItem(it, false));
+        spAiState = 'done';
+        renderSpeak();
+        checkOnlineFor(spItems);
+      } else {
+        spAiState = '';
+        renderSpeak();
       }
+    }).catch(() => {
+      if (gen !== spGen) return;
+      spAiState = '';
       renderSpeak();
-    }).catch(() => { if (gen === spGen) { it.checking = false; renderSpeak(); } });
-  });
+    });
+  }
 }
 function renderSpeak() {
-  $('spResults').innerHTML = spItems.length ? '<h3>Here’s what I found</h3>' + spItems.map((it, i) => {
+  const aiBadge = spAiState === 'loading' ? ' <span class="badge b4">Refining with AI…</span>' : spAiState === 'done' ? ' <span class="badge b4">AI parsed</span>' : '';
+  $('spResults').innerHTML = spItems.length ? `<h3>Here’s what I found${aiBadge}</h3>` + spItems.map((it, i) => {
     const chk = it.checking ? ' <span class="badge b2">Checking brands…</span>' : '';
-    const br = it.food && (it.food.src === 'brand' || it.food.src === 'off' || it.food.src === 'usda') ? '<span class="badge b3">Brand</span>' : '';
+    const br = !it.food ? '' : it.food.src === 'ai' ? '<span class="badge b4">AI est.</span>' : (it.food.src === 'brand' || it.food.src === 'off' || it.food.src === 'usda') ? '<span class="badge b3">Brand</span>' : '';
     if (!it.food) return `<div class="spr miss" data-i="${i}"><div class="top2"><div><div class="heard">“${esc(it.heard)}”${chk}</div><div class="fname">${it.checking ? 'Searching brands…' : 'No match found'}</div></div><button class="chg" data-chg="${i}">Search</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div></div>`;
     const n = calc(it.food, it.amt, it.ui);
     return `<div class="spr" data-i="${i}"><div class="top2"><div><div class="heard">“${esc(it.heard)}”${chk}</div><div class="fname">${br}${esc(it.food.name)}</div></div><button class="chg" data-chg="${i}">Change</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div>
@@ -981,7 +1204,7 @@ $('spResults').addEventListener('change', e => { if (e.target.dataset.u != null)
 $('spResults').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.rm != null) { spItems.splice(+b.dataset.rm, 1); renderSpeak(); }
-  if (b.dataset.chg != null) openPick(+b.dataset.chg);
+  if (b.dataset.chg != null) openPick(+b.dataset.chg, 'speak');
 });
 $('spLog').onclick = () => {
   const meal = $('spMeal').value, chosen = spItems.filter(x => x.food && x.amt > 0);
@@ -990,7 +1213,7 @@ $('spLog').onclick = () => {
   let savedNew = false;
   chosen.forEach(x => {
     const f = x.food;
-    if (f.id[0] === 'c' && !S.myFoods.some(m => m.id === f.id)) {
+    if (f.id[0] === 'c' && f.src !== 'ai' && !S.myFoods.some(m => m.id === f.id)) {
       const { _sc, _hit, ...clean } = f;
       S.myFoods.push(clean); savedNew = true;
     }
@@ -1000,12 +1223,14 @@ $('spLog').onclick = () => {
   addEntries(list, `Added ${list.length} item${list.length > 1 ? 's' : ''} to ${meal}`); hideAll();
 };
 
-// pick a different match
+// pick a different match (shared by Speak, Photo AI, and barcode entry)
 let pkIdx = -1, pkMode = 'speak', pkOnline = [];
-function openPick(i) {
-  pkIdx = i; pkMode = 'speak'; const it = spItems[i];
+function openPick(i, mode = 'speak') {
+  pkIdx = i; pkMode = mode;
+  const list = mode === 'photo' ? phItems : spItems;
+  const it = list[i];
   pkOnline = it.onlineAlts || [];
-  $('pkTitle').textContent = 'Choose the right food'; $('pkQ').placeholder = 'Search foods or brands'; $('pkQ').inputMode = 'search'; $('pkQ').value = it.origWords || it.p.words; renderPick(); show('shPick');
+  $('pkTitle').textContent = 'Choose the right food'; $('pkQ').placeholder = 'Search foods or brands'; $('pkQ').inputMode = 'search'; $('pkQ').value = it.origWords || (it.p && it.p.words) || (it.food && it.food.name) || ''; renderPick(); show('shPick');
 }
 function renderPick() {
   if (pkMode === 'code') { $('pkOffBtn').hidden = true; return; }
@@ -1033,17 +1258,184 @@ async function submitBarcode() {
 }
 $('pkQ').oninput = () => { pkOnline = []; clearTimeout(srT); srT = setTimeout(renderPick, 120); };
 $('pkQ').addEventListener('keydown', e => { if (e.key === 'Enter' && pkMode === 'code') { e.preventDefault(); submitBarcode(); } });
+function applyPickedFood(food) {
+  const list = pkMode === 'photo' ? phItems : spItems;
+  const it = list[pkIdx];
+  if (!it || !food) return;
+  it.food = food;
+  if (it.p) [it.ui, it.amt] = chooseUnit(food, it.p);
+  else if (it.estG > 0 && food.per === '100g') { const gi = gIdx(food); it.ui = gi >= 0 ? gi : 0; it.amt = gi >= 0 ? Math.round(it.estG) : 1; }
+  else [it.ui, it.amt] = defaultUnit(food);
+  hide('shPick');
+  if (pkMode === 'photo') renderPhoto(); else renderSpeak();
+}
 $('pkList').onclick = async e => {
   if (e.target.id === 'pkGo') return submitBarcode();
   const ob = e.target.closest('[data-pkon]');
-  if (ob) {
-    const it = spItems[pkIdx], food = pkOnline[+ob.dataset.pkon];
-    it.food = food; [it.ui, it.amt] = chooseUnit(food, it.p);
-    hide('shPick'); renderSpeak(); return;
-  }
+  if (ob) return applyPickedFood(pkOnline[+ob.dataset.pkon]);
   const b = e.target.closest('[data-fid]'); if (!b) return;
-  const it = spItems[pkIdx], food = getFood(b.dataset.fid); it.food = food; [it.ui, it.amt] = chooseUnit(food, it.p);
-  hide('shPick'); renderSpeak();
+  applyPickedFood(getFood(b.dataset.fid));
+};
+
+// ---------------------------------------------------------------- photo AI meal estimator
+let phItems = [], phImgData = null, phGen = 0;
+function syncPhotoGate() {
+  const has = !!(S.geminiKey || '').trim();
+  $('phSetup').hidden = has;
+  $('phMain').hidden = !has;
+}
+function openPhoto(meal) {
+  $('phMeal').value = meal || guessMeal();
+  syncPhotoGate();
+  if (!phImgData) {
+    $('phWrap').hidden = true; $('phStatus').textContent = ''; $('phSummary').hidden = true;
+    $('phResults').innerHTML = ''; $('phLog').hidden = true; $('phMeal').hidden = true; $('phMealL').hidden = true;
+  }
+  show('shPhoto');
+}
+$('phKeySave').onclick = () => {
+  const k = $('phKeyIn').value.trim();
+  if (!k) return toast('Paste your Gemini API key first');
+  S.geminiKey = k; save('geminiKey');
+  $('geminiKey').value = k; $('phKeyIn').value = '';
+  syncPhotoGate();
+  toast('Gemini key saved — snap a meal photo!');
+};
+function resizeImage(file, maxDim = 1024) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Couldn’t read that image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Unsupported image format.'));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        const dataUrl = cv.toDataURL('image/jpeg', 0.82);
+        resolve({dataUrl, b64: dataUrl.split(',')[1]});
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+async function handlePhotoFile(file) {
+  if (!file) return;
+  $('phStatus').className = 'status'; $('phStatus').textContent = 'Preparing photo…';
+  try {
+    phImgData = await resizeImage(file, 1024);
+    $('phImg').src = phImgData.dataUrl;
+    $('phWrap').hidden = false;
+    await estimatePhoto();
+  } catch (e) {
+    $('phStatus').className = 'status err';
+    $('phStatus').textContent = e.message || 'Couldn’t process that photo.';
+  }
+}
+$('phCamBtn').onclick = () => $('phCam').click();
+$('phLibBtn').onclick = () => $('phLib').click();
+$('phCam').onchange = e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) handlePhotoFile(f); };
+$('phLib').onchange = e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) handlePhotoFile(f); };
+$('phReEst').onclick = () => estimatePhoto();
+
+async function estimatePhoto() {
+  if (!phImgData) return;
+  const gen = ++phGen;
+  const hint = $('phHintIn').value.trim();
+  $('phStatus').className = 'status';
+  $('phStatus').textContent = 'Estimating foods & portions with AI…';
+  $('phSummary').hidden = true;
+  $('phReEst').disabled = true;
+  const prompt = `You are a registered dietitian estimating the exact food items and eaten portion sizes visible in this meal photo.
+Use visual scale cues (plate size, utensils, cups, bowls, packaging, thickness/depth) to estimate realistic weights in grams AND natural household units. Account for visible oils, butter, dressings, cheese, or sauces.
+${hint ? 'The user added this note about the meal (trust any brand names or hidden ingredients mentioned): ' + JSON.stringify(hint) : ''}
+Return strict JSON only:
+{"summary":"One short sentence summarizing the plate and portion size assumptions","meal":"Breakfast"|"Lunch"|"Dinner"|"Snacks"|null,"items":[{"name":"specific food name","brand":"brand name if visible or mentioned, else empty string","amount":number,"unit":"natural unit like piece, strip, cup, tbsp, slice, oz, g, serving","grams":estimated_total_grams_number,"kcal":total_calories_for_portion,"p":protein_g,"c":carbs_g,"f":fat_g,"fib":fiber_g,"sfat":sat_fat_g,"na":sodium_mg,"note":"brief portion cue e.g. about 1 palm-sized fillet"}]}`;
+  try {
+    const res = await callGemini([{inline_data: {mime_type: 'image/jpeg', data: phImgData.b64}}, {text: prompt}], 1600);
+    if (gen !== phGen) return;
+    const list = Array.isArray(res?.items) ? res.items : [];
+    if (!list.length) {
+      $('phStatus').className = 'status err';
+      $('phStatus').textContent = 'No foods detected in this photo. Try a clearer shot or add a note.';
+      phItems = []; renderPhoto();
+      $('phReEst').disabled = false; return;
+    }
+    if (res.meal && MEALS.includes(res.meal)) $('phMeal').value = res.meal;
+    phItems = list.map(it => matchAiItem(it, true));
+    $('phStatus').textContent = '';
+    if (res.summary) { $('phSummary').textContent = res.summary; $('phSummary').hidden = false; }
+    renderPhoto();
+    // If any item mentioned a brand not found in our local food bank, check online branded DB to upgrade accuracy
+    phItems.forEach(it => {
+      if (!it.checking) return;
+      searchBrandsOnline(it.origWords, 6).then(online => {
+        if (gen !== phGen || !phItems.includes(it)) return;
+        it.checking = false; it.onlineAlts = online;
+        const qt = qTokens(it.origWords), best = online[0];
+        const firstHit = best && tokz(best.name).some(nt => tokMatch(qt[0], nt));
+        if (best && firstHit && best._hit >= Math.ceil(qt.length * 0.6)) {
+          it.food = best;
+          if (it.estG > 0 && best.per === '100g') { const gi = gIdx(best); it.ui = gi >= 0 ? gi : 0; it.amt = gi >= 0 ? Math.round(it.estG) : 1; }
+          else [it.ui, it.amt] = chooseUnit(best, it.p);
+        }
+        renderPhoto();
+      }).catch(() => { if (gen === phGen) { it.checking = false; renderPhoto(); } });
+    });
+  } catch (e) {
+    if (gen !== phGen) return;
+    $('phStatus').className = 'status err';
+    $('phStatus').textContent = e.message || 'Couldn’t estimate this photo.';
+  }
+  $('phReEst').disabled = false;
+}
+function renderPhoto() {
+  $('phResults').innerHTML = phItems.length ? '<h3>Estimated plate (adjust any amount)</h3>' + phItems.map((it, i) => {
+    const chk = it.checking ? ' <span class="badge b2">Checking brands…</span>' : '';
+    const br = !it.food ? '' : it.food.src === 'ai' ? '<span class="badge b4">AI est.</span>' : (it.food.src === 'brand' || it.food.src === 'off' || it.food.src === 'usda') ? '<span class="badge b3">Brand</span>' : '';
+    const n = calc(it.food, it.amt, it.ui);
+    return `<div class="spr" data-i="${i}"><div class="top2"><div><div class="fname">${br}${esc(it.food.name)}${chk}</div><div class="heard">${it.note ? esc(it.note) + ' · ' : ''}P ${r1(n.p)}g · C ${r1(n.c)}g · F ${r1(n.f)}g</div></div><button class="chg" data-chg="${i}">Change</button><button class="rm" data-rm="${i}" aria-label="Remove">×</button></div>
+      <div class="ctl"><input type="number" inputmode="decimal" step="any" value="${r1(it.amt)}" data-amt="${i}" aria-label="Amount"><select data-u="${i}" aria-label="Unit">${it.food.units.map((u, j) => `<option value="${j}"${j === it.ui ? ' selected' : ''}>${esc(u[0])}${u[1] && u[0] !== 'g' && u[0] !== 'oz' ? ` (${r0(u[1])} g)` : ''}</option>`).join('')}</select><span class="kc" id="phk${i}">${r0(n.kcal)} kcal</span></div></div>`;
+  }).join('') : '';
+  const ok = phItems.some(x => x.food);
+  $('phLog').hidden = !ok; $('phMeal').hidden = !ok; $('phMealL').hidden = !ok;
+  if (ok) {
+    const t = phItems.filter(x => x.food).reduce((a, x) => a + calc(x.food, x.amt, x.ui).kcal, 0);
+    $('phLog').textContent = `Log these (${r0(t)} kcal)`;
+  }
+}
+$('phResults').addEventListener('input', e => {
+  const i = e.target.dataset.amt ?? e.target.dataset.u; if (i == null) return;
+  const it = phItems[+i]; if (e.target.dataset.amt != null) it.amt = +e.target.value || 0; else it.ui = +e.target.value;
+  const n = calc(it.food, it.amt, it.ui);
+  $('phk' + i).textContent = r0(n.kcal) + ' kcal';
+  const t = phItems.filter(x => x.food).reduce((a, x) => a + calc(x.food, x.amt, x.ui).kcal, 0);
+  $('phLog').textContent = `Log these (${r0(t)} kcal)`;
+});
+$('phResults').addEventListener('change', e => { if (e.target.dataset.u != null) { const it = phItems[+e.target.dataset.u]; it.ui = +e.target.value; renderPhoto(); } });
+$('phResults').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.rm != null) { phItems.splice(+b.dataset.rm, 1); renderPhoto(); }
+  if (b.dataset.chg != null) openPick(+b.dataset.chg, 'photo');
+});
+$('phLog').onclick = () => {
+  const meal = $('phMeal').value, chosen = phItems.filter(x => x.food && x.amt > 0);
+  if (!chosen.length) return;
+  let savedNew = false;
+  chosen.forEach(x => {
+    const f = x.food;
+    if (f.id[0] === 'c' && f.src !== 'ai' && !S.myFoods.some(m => m.id === f.id)) {
+      const { _sc, _hit, ...clean } = f;
+      S.myFoods.push(clean); savedNew = true;
+    }
+  });
+  if (savedNew) save('myFoods');
+  const list = chosen.map(x => makeEntry(x.food, x.amt, x.ui, meal));
+  addEntries(list, `Added ${list.length} item${list.length > 1 ? 's' : ''} to ${meal}`);
+  phItems = []; phImgData = null; $('phHintIn').value = '';
+  hideAll();
 };
 
 // ---------------------------------------------------------------- edit entry
@@ -1529,7 +1921,7 @@ $('avoidSv').innerHTML = AVOID.map(([k, l]) => `<label><input type="checkbox" id
 function openSettings() {
   const g = S.goals, mi = micro();
   [['gK','kcal'],['gP','p'],['gC','c'],['gF','f'],['gW','water']].forEach(([i, k]) => $(i).value = g[k]);
-  $('gNa').value = mi.na.v; $('gFib').value = mi.fib.v; $('usdaKey').value = S.usdaKey;
+  $('gNa').value = mi.na.v; $('gFib').value = mi.fib.v; $('usdaKey').value = S.usdaKey; $('geminiKey').value = S.geminiKey || ''; $('gemStatus').textContent = '';
   document.querySelectorAll('[data-av]').forEach(c => c.checked = S.avoid.includes(c.dataset.av));
   $('impText').hidden = true; $('impGo').hidden = true;
   show('shSettings');
@@ -1548,6 +1940,21 @@ $('saveSet').onclick = () => {
 };
 $('avoidSet').onchange = () => { S.avoid = [...document.querySelectorAll('[data-av]:checked')].map(c => c.dataset.av); save('avoid'); renderAll(); };
 $('usdaKey').onchange = () => { S.usdaKey = $('usdaKey').value.trim(); save('usdaKey'); };
+const saveGemKey = () => { S.geminiKey = $('geminiKey').value.trim(); save('geminiKey'); syncPhotoGate(); };
+$('geminiKey').onchange = saveGemKey;
+$('geminiKey').onblur = saveGemKey;
+$('testGemini').onclick = async () => {
+  saveGemKey();
+  if (!S.geminiKey) { $('gemStatus').className = 'status err'; $('gemStatus').textContent = 'Paste a Gemini API key above first.'; return; }
+  $('gemStatus').className = 'status'; $('gemStatus').textContent = 'Testing key…'; $('testGemini').disabled = true;
+  try {
+    await callGemini([{text: 'Return JSON: {"ok":true}'}], 32);
+    $('gemStatus').className = 'status ok'; $('gemStatus').textContent = 'Connected! Photo AI & AI Speech are ready.';
+  } catch (e) {
+    $('gemStatus').className = 'status err'; $('gemStatus').textContent = e.message || 'Key test failed.';
+  }
+  $('testGemini').disabled = false;
+};
 $('expBtn').onclick = async () => {
   const data = JSON.stringify({app: 'bite', v: 1, at: new Date().toISOString(), ...S});
   try { await navigator.clipboard.writeText(data); toast('Backup copied. Paste it into Notes or an email to yourself.'); }
@@ -1778,6 +2185,8 @@ document.querySelector('.dock').onclick = e => {
   if (b.dataset.act === 'speak') openSpeak();
   if (b.dataset.act === 'scan') openScanner();
 };
+$('todayPhoto').onclick = () => openPhoto();
+$('spPhotoBtn').onclick = () => { hide('shSpeak'); openPhoto($('spMeal').value); };
 $('prev').onclick = () => { day = addDays(day, -1); renderToday(); };
 $('next').onclick = () => { if (key(day) < today()) { day = addDays(day, 1); renderToday(); } };
 $('meals').onclick = e => {

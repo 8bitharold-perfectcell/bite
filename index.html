@@ -47,6 +47,9 @@
     <button class="btn" id="startSurvey">Start the survey</button>
   </div>
   <div id="alerts"></div>
+  <div class="quickbar">
+    <button class="qcard" id="todayPhoto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg><span><b>Snap meal photo</b><small>AI estimates portions &amp; macros</small></span></button>
+  </div>
   <section>
     <div class="sh"><h2>Quick add again</h2><small>Tap to log</small></div>
     <div class="recent" id="recent"></div>
@@ -211,14 +214,48 @@
   <video id="video" playsinline muted></video>
   <div class="scanframe"><i></i></div>
   <div class="scantop"><button class="x light" id="scanClose" aria-label="Close scanner">×</button></div>
-  <div class="scanbot"><p id="scanTxt">Point at a barcode</p><button class="btn ghost" id="scanType">Type the number instead</button></div>
+  <div class="scanbot"><p id="scanTxt">Point at a barcode</p><div class="row2"><button class="btn ghost" id="scanType">Type barcode</button><button class="btn ghost" id="scanPhoto">Photo AI</button></div></div>
+</div>
+
+<!-- photo AI -->
+<div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="phTitle" id="shPhoto">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="phTitle">Photo meal estimator</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <div class="card phsetup" id="phSetup" hidden>
+      <b>Turn on AI photo &amp; speech logging (free)</b>
+      <p class="hint">Bite sends your meal photo directly from your phone to Google Gemini — no server, no subscription. Grab a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey ↗</a> and paste it below.</p>
+      <input id="phKeyIn" type="password" placeholder="Paste Gemini API key (AIza…)" autocomplete="off">
+      <button class="btn" id="phKeySave">Save key &amp; unlock Photo AI</button>
+    </div>
+    <div id="phMain">
+      <input id="phCam" type="file" accept="image/*" capture="environment" hidden>
+      <input id="phLib" type="file" accept="image/*" hidden>
+      <div class="row2 phbtns">
+        <button class="btn" id="phCamBtn">Take photo</button>
+        <button class="btn ghost" id="phLibBtn">Photo library</button>
+      </div>
+      <label for="phHintIn">Optional note (brands, sauces, or what’s inside)</label>
+      <input id="phHintIn" placeholder="e.g. Just Bare chicken fingers, Chick-fil-A sauce" autocomplete="off">
+      <div class="phwrap" id="phWrap" hidden>
+        <img id="phImg" alt="Meal photo preview">
+        <button class="btn ghost" id="phReEst">Re-estimate with note</button>
+      </div>
+      <div class="status" id="phStatus" role="status"></div>
+      <p class="hint" id="phSummary" hidden></p>
+      <div id="phResults"></div>
+      <label for="phMeal" id="phMealL" hidden>Meal</label>
+      <select id="phMeal" hidden><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option></select>
+      <button class="btn" id="phLog" hidden>Log these</button>
+    </div>
+  </div>
 </div>
 
 <!-- speak -->
 <div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="spTitle" id="shSpeak">
   <div class="wrap">
     <div class="grab"></div>
-    <div class="shtop"><h2 id="spTitle">Say what you ate</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <div class="shtop"><h2 id="spTitle">Say what you ate</h2><button class="link" id="spPhotoBtn">📷 Photo</button><button class="x" data-close aria-label="Close">×</button></div>
     <button class="micbig" id="micBig" aria-label="Start or stop listening"><span class="pulse"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
     <p class="said" id="said" aria-live="polite">Tap the box below, then tap the 🎤 on your keyboard.</p>
     <div class="spbox" id="spTypeBox">
@@ -320,10 +357,16 @@
     <button class="btn ghost" id="saveSet">Save targets</button>
     <h3>Foods I avoid</h3>
     <div class="checks" id="avoidSet"></div>
-    <h3>Barcode lookups</h3>
+    <h3>AI photo &amp; speech (Gemini)</h3>
+    <label for="geminiKey">Google Gemini API key (free tier)</label>
+    <input id="geminiKey" type="password" placeholder="Paste key from aistudio.google.com/apikey" autocomplete="off">
+    <p class="hint">Unlocks AI plate-photo portion estimation and smarter natural speech logging. Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey ↗</a> — stored only on this phone.</p>
+    <button class="btn ghost" id="testGemini">Test Gemini key</button>
+    <div class="status" id="gemStatus" role="status"></div>
+    <h3>Barcode &amp; brand lookups</h3>
     <label for="usdaKey">USDA API key (optional)</label>
     <input id="usdaKey" placeholder="Leave blank to use the shared demo key" autocomplete="off">
-    <p class="hint">Barcodes are looked up in Open Food Facts first, then USDA's branded food database. A free personal key from api.data.gov allows many more USDA lookups.</p>
+    <p class="hint">Barcodes and brands search Open Food Facts (3M+ products) and USDA’s branded food database. A free personal key from api.data.gov allows 1,000 USDA lookups/hour.</p>
     <h3>Backup</h3>
     <p class="hint">Your log is stored only on this phone. Save a backup now and then.</p>
     <div class="row2"><button class="btn ghost" id="expBtn">Copy backup</button><button class="btn ghost" id="impBtn">Restore backup</button></div>
