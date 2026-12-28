@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -1014,6 +1014,58 @@ function normSpoken(s) {
   s = s.replace(/\btwo\s+thirds?\b/g, '0.67');
   return s;
 }
+const GLUED_RE = /^(\d+(?:\.\d+)?)(g|grams?|kg|oz|ounces?|lbs?|ml|cups?|tbsp|tsp)$/;
+const isUnitTok = w => UNITS.some(([re]) => re.test(w));
+const isNumTok = w => /^\d+(?:\.\d+)?$/.test(w) || /^\d+\/\d+$/.test(w) || (w in NUMW && w !== 'a' && w !== 'an' && w !== 'single' && w !== 'double');
+const isFoodTok = w => !!w && w !== '&' && w !== 'of' && w !== 'a' && w !== 'an' && w !== 'the' && w !== 'some' && !isNumTok(w) && !GLUED_RE.test(w) && !SIZES.test(w) && !isUnitTok(w);
+function isProtectedQty(words, i) {
+  const w = words[i], prev = words[i - 1] || '', next = words[i + 1] || '';
+  if (/%/.test(w)) return true;
+  if (w === 'a' && next === 'la') return true;
+  if (w === 'quarter' && /^pounder/.test(next)) return true;
+  if (w === '21' && next === 'whole') return true;
+  if ((w === '5' || w === 'five') && next === 'guys') return true;
+  if ((w === '7' || w === 'seven') && next === 'up') return true;
+  if (w === '100' && /^(calorie|cal|percent)/.test(next)) return true;
+  if ((w === '1000' || w === 'thousand') && next === 'island') return true;
+  if (/^(15|20|25|26|30|32|40|42)g$/.test(w) && /^(power|elite|fairlife|premier|protein|oikos|pro|muscle|quest|core|shake|bar|yogurt)$/.test(prev)) return true;
+  if (/^(of|in|on|at|to|for|per|or|a|an|the|my|some|about|around|&)$/.test(prev)) return true;
+  if (isNumTok(prev) || prev === 'half' || prev === 'quarter' || prev === 'third' || prev === 'couple' || prev === 'few' || prev === 'dozen') return true;
+  return false;
+}
+function splitOnQuantities(chunk) {
+  const words = chunk.split(/\s+/).filter(Boolean);
+  if (words.length < 3) return [chunk];
+  const hasFoodAfter = idx => {
+    let k = idx;
+    // Skip leading quantity/unit/size/of tokens for the candidate next item
+    for (let s = 0; s < 3 && k < words.length; s++) {
+      if (isNumTok(words[k]) || words[k] === 'a' || words[k] === 'an' || words[k] === 'of') k++;
+      else break;
+    }
+    if (k < words.length && GLUED_RE.test(words[k])) k++;
+    if (k < words.length && SIZES.test(words[k])) k++;
+    if (k < words.length && isUnitTok(words[k])) k++;
+    if (k < words.length && words[k] === 'of') k++;
+    if (k < words.length && SIZES.test(words[k])) k++;
+    for (; k < words.length; k++) if (isFoodTok(words[k])) return true;
+    return false;
+  };
+  const out = []; let cur = [], curHasFood = false;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const startsQty = isNumTok(w) || GLUED_RE.test(w) || w === 'a' || w === 'an';
+    if (i > 0 && curHasFood && startsQty && !isProtectedQty(words, i) && hasFoodAfter(i)) {
+      out.push(cur.join(' '));
+      cur = [w]; curHasFood = false;
+    } else {
+      cur.push(w);
+      if (isFoodTok(w)) curHasFood = true;
+    }
+  }
+  if (cur.length) out.push(cur.join(' '));
+  return out;
+}
 function splitFoods(t) {
   let s = ' ' + t.toLowerCase().replace(/[“”"?!]/g, ' ') + ' ';
   let meal = null;
@@ -1021,15 +1073,22 @@ function splitFoods(t) {
   s = s.replace(/\b(for (breakfast|lunch|dinner|a snack|snack)|this morning|tonight|today|earlier|i(?:'m| am) having|i (?:just )?(?:had|ate|drank|finished|grabbed|picked up)|i've had|we had|ended up having|just (?:had|ate)|after that|and then|then|also|like|about|around|approximately|roughly|maybe|um+|uh+)\b/g, ' ');
   PROTECT.forEach(p => { s = s.replace(new RegExp('\\b' + p.replace(/,/g, ',?') + '\\b', 'g'), p.replace(/,/g, '').replace(/ and /g, ' & ')); });
   s = normSpoken(s);
-  return {meal, parts: s.split(/,|;|\.(?=\s|$)|\band\b|\bplus\b|\bwith\b|\balong with\b|\btopped with\b|\n/)
-    .map(x => x.replace(/&/g, 'and').replace(/\s+/g, ' ').trim())
-    .filter(x => x && !/^(and|with|a|an|some|\d+(?:\.\d+)?|one|two|three|four|five)$/.test(x))};
+  const raw = s.split(/,|;|\.(?=\s|$)|\band\b|\bplus\b|\bwith\b|\balong with\b|\btopped with\b|\n/)
+    .map(x => x.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const parts = [];
+  for (const ch of raw) {
+    for (const sub of splitOnQuantities(ch)) {
+      const clean = sub.replace(/&/g, 'and').replace(/\s+/g, ' ').trim();
+      if (clean && !/^(and|with|a|an|some|\d+(?:\.\d+)?|one|two|three|four|five)$/.test(clean)) parts.push(clean);
+    }
+  }
+  return {meal, parts};
 }
 function parsePart(txt) {
   const w = txt.split(/\s+/).filter(Boolean); let amt = null, amtWord = null, unit = null, uMult = 1, gramsPer = 0, size = null;
   let i = 0;
-  const gluedRe = /^(\d+(?:\.\d+)?)(g|grams?|kg|oz|ounces?|lbs?|ml|cups?|tbsp|tsp)$/;
-  const num = s => { if (/^\d+(\.\d+)?$/.test(s)) return +s; if (/^\d+\/\d+$/.test(s)) { const [a, b] = s.split('/'); return b > 0 ? a / b : null; } if (gluedRe.test(s)) return null; return NUMW[s] ?? null; };
+  const num = s => { if (/^\d+(\.\d+)?$/.test(s)) return +s; if (/^\d+\/\d+$/.test(s)) { const [a, b] = s.split('/'); return b > 0 ? a / b : null; } if (GLUED_RE.test(s)) return null; return NUMW[s] ?? null; };
   // leading amount like "2", "1 1/2", "a half", "half a", "two"
   for (; i < w.length && i < 3; i++) {
     const n = num(w[i]);
@@ -1039,13 +1098,66 @@ function parsePart(txt) {
     else amt = (w[i] === 'a' || w[i] === 'an') ? amt : amt * n;
     if (w[i] !== 'a' && w[i] !== 'an') amtWord = w[i];
   }
-  const glued = w[i] && w[i].match(gluedRe); if (glued) { amt = +glued[1]; w[i] = glued[2]; }
+  const glued = w[i] && w[i].match(GLUED_RE); if (glued) { amt = +glued[1]; w[i] = glued[2]; }
   if (w[i] && SIZES.test(w[i])) { size = w[i]; i++; }
   if (w[i]) for (const [re, u, g, mult] of UNITS) if (re.test(w[i])) { unit = u; gramsPer = g || 0; uMult = mult || 1; i++; break; }
   if (w[i] === 'of') i++;
   if (!size && w[i] && SIZES.test(w[i])) { size = w[i]; i++; }
-  const rest = w.slice(i).join(' ').trim();
+  let tail = w.slice(i);
+  // trailing portion like "chicken breast 6 oz" or "white rice 1 cup" or "chicken 150g"
+  if (amt == null && !unit && tail.length >= 2) {
+    const last = tail[tail.length - 1], prev = tail[tail.length - 2];
+    const gM = last.match(GLUED_RE);
+    const isProtSpec = gM && /^(15|20|25|26|30|32|40|42)$/.test(gM[1]) && gM[2] === 'g' && /^(power|elite|fairlife|premier|protein|oikos|pro|muscle|quest|core|shake|bar|yogurt)$/.test(prev);
+    if (gM && !isProtSpec) {
+      for (const [re, u, g, mult] of UNITS) if (re.test(gM[2])) { amt = +gM[1]; unit = u; gramsPer = g || 0; uMult = mult || 1; tail = tail.slice(0, -1); break; }
+    } else if (tail.length >= 3) {
+      const pn = num(prev);
+      if (pn != null && prev !== 'a' && prev !== 'an') {
+        for (const [re, u, g, mult] of UNITS) if (re.test(last)) { amt = pn; unit = u; gramsPer = g || 0; uMult = mult || 1; tail = tail.slice(0, -2); break; }
+      }
+    }
+  }
+  const rest = tail.join(' ').trim();
   return {amt: amt ?? 1, unit, gramsPer, uMult, size, words: rest || txt};
+}
+// Fallback for unpunctuated food lists without numbers/articles (e.g. "eggs bacon toast" or "chicken breast white rice broccoli")
+function splitRunOnFoods(wordsStr) {
+  const words = wordsStr.split(/\s+/).filter(Boolean);
+  if (words.length < 2 || words.length > 12) return null;
+  const validSeg = (seg) => {
+    const qt = qTokens(seg);
+    if (!qt.length) return false;
+    const h = search(seg, 'all', 2);
+    if (!h.length) return false;
+    const top = getFood(h[0].id);
+    if (!top) return false;
+    const isGen = top.src === 'found' || top.src === 'fndds' || top.src === 'sr';
+    if (qt.length === 1) return isGen && h[0].sc >= 1.2;
+    if (isGen) {
+      if (h[0].sc < 1.0) return false;
+      // Reject composite dishes that add unasked-for core words (e.g. "eggs bacon" matching "Egg burrito, with bacon")
+      const core = tokz(top.name.split(',')[0]).filter(w => !/^(raw|cooked|baked|grilled|fried|roasted|steamed|plain|ns|nfs|whole|fresh|lean|fat|free|low|reduced)$/.test(w));
+      return !core.length || core.every(cw => qt.some(q => tokMatch(q, cw)));
+    }
+    // For brands/restaurants, require >=3 words or >=60% name coverage so a bare brand name never splits from its product
+    const fToks = tokz(top.name).length || 1;
+    return h[0].sc >= 1.2 && (qt.length >= 3 || qt.length / fToks >= 0.6);
+  };
+  const out = []; let i = 0;
+  while (i < words.length) {
+    let found = 0;
+    const maxLen = Math.min(5, words.length - i);
+    for (let len = maxLen; len >= 1; len--) {
+      if (len === words.length) continue;
+      if (validSeg(words.slice(i, i + len).join(' '))) { found = len; break; }
+    }
+    if (!found) return null;
+    out.push(words.slice(i, i + found).join(' '));
+    i += found;
+    if (out.length > 6) return null;
+  }
+  return out.length >= 2 ? out : null;
 }
 // pick the portion closest to one normal serving (about 200 kcal), preferring
 // units named after the food ("1 banana") and everyday sizes
@@ -1112,7 +1224,27 @@ function parseAndShow(text) {
   if (meal) $('spMeal').value = meal;
   const useAi = !!(S.geminiKey && navigator.onLine !== false && text.trim().length >= 4);
   spAiState = useAi ? 'loading' : '';
-  spItems = parts.map(part => {
+  const expanded = [];
+  for (const part of parts) {
+    const p0 = parsePart(part);
+    const h0 = search(p0.words, 'all', 1);
+    const top0 = h0.length ? getFood(h0[0].id) : null;
+    const qtLen = qTokens(p0.words).length;
+    const weakWhole = !top0 || (top0.src !== 'brand' && top0.src !== 'chain' && qtLen >= 3 && tokz(top0.name).length >= qtLen * 3 && h0[0].sc < 6);
+    if (weakWhole) {
+      const sub = splitRunOnFoods(p0.words);
+      if (sub) {
+        const subAvg = sub.reduce((a, s) => a + (search(s, 'all', 1)[0]?.sc || 0), 0) / sub.length;
+        if (!top0 || subAvg > h0[0].sc + 1.2) {
+          const prefix = part.slice(0, Math.max(0, part.toLowerCase().indexOf(p0.words.toLowerCase()))).trim();
+          sub.forEach((s, idx) => expanded.push(idx === 0 && prefix ? `${prefix} ${s}` : s));
+          continue;
+        }
+      }
+    }
+    expanded.push(part);
+  }
+  spItems = expanded.map(part => {
     const p = parsePart(part);
     const origWords = p.words;
     let hits = search(p.words, 'all', 6);
