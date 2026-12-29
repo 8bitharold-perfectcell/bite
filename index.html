@@ -377,11 +377,10 @@
       <div><label for="gK">Daily calories</label><input id="gK" type="number" inputmode="numeric"></div>
       <div><label for="gW">Water glasses (8 oz)</label><input id="gW" type="number" inputmode="numeric"></div>
     </div>
-    <label>Macro split (%) <span class="pctsum" id="gPctSum">100%</span></label>
     <div class="row3">
-      <div><label class="sublbl" for="gPp">Protein %</label><input id="gPp" type="number" inputmode="numeric" min="0" max="100"></div>
-      <div><label class="sublbl" for="gCp">Carbs %</label><input id="gCp" type="number" inputmode="numeric" min="0" max="100"></div>
-      <div><label class="sublbl" for="gFp">Fat %</label><input id="gFp" type="number" inputmode="numeric" min="0" max="100"></div>
+      <div><label class="maclbl" for="gP"><span>Protein g</span><b id="gPp">30%</b></label><input id="gP" type="number" inputmode="numeric"></div>
+      <div><label class="maclbl" for="gC"><span>Carbs g</span><b id="gCp">40%</b></label><input id="gC" type="number" inputmode="numeric"></div>
+      <div><label class="maclbl" for="gF"><span>Fat g</span><b id="gFp">30%</b></label><input id="gF" type="number" inputmode="numeric"></div>
     </div>
     <div class="chips" id="gPresets">
       <button type="button" data-mp="30,40,30">Balanced 30/40/30</button>
@@ -389,17 +388,11 @@
       <button type="button" data-mp="30,25,45">Low carb 30/25/45</button>
       <button type="button" data-mp="25,50,25">Endurance 25/50/25</button>
     </div>
-    <div class="row3">
-      <div><label for="gP">Protein g</label><input id="gP" type="number" inputmode="numeric"></div>
-      <div><label for="gC">Carbs g</label><input id="gC" type="number" inputmode="numeric"></div>
-      <div><label for="gF">Fat g</label><input id="gF" type="number" inputmode="numeric"></div>
-    </div>
-    <p class="hint">Macros stay locked to your percentages — changing daily calories updates protein, carbs and fat automatically.</p>
+    <p class="hint">Macros stay locked to these percentages — changing daily calories updates protein, carbs and fat automatically.</p>
     <div class="row2">
       <div><label for="gNa">Sodium limit mg</label><input id="gNa" type="number" inputmode="numeric"></div>
       <div><label for="gFib">Fiber target g</label><input id="gFib" type="number" inputmode="numeric"></div>
     </div>
-    <div class="status" id="setStatus" role="status"></div>
     <p class="hint">If your doctor gave you specific numbers, put them here. They override the survey.</p>
     <button class="btn ghost" id="saveSet">Save targets</button>
     <h3>Foods I avoid</h3>

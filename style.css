@@ -192,9 +192,8 @@ textarea{min-height:80px;resize:vertical}
 .status{font-size:14px;font-weight:600;margin-top:10px;min-height:20px}
 .status.err{color:var(--warn)}
 .status.ok{color:var(--ok)}
-.sublbl{margin-top:4px;font-size:13px;color:var(--mute)}
-.pctsum{font-weight:700;margin-left:6px;color:var(--ok)}
-.pctsum.err{color:var(--warn)}
+.maclbl{display:flex;align-items:baseline;justify-content:space-between;gap:4px}
+.maclbl b{font-size:13px;font-weight:700;color:var(--hot)}
 .res{display:flex;gap:10px;align-items:center;border-top:1px solid var(--line);padding:10px 0;width:100%;text-align:left}
 .res .n{flex:1}
 .res .n div{font-weight:500;overflow-wrap:anywhere;line-height:1.3}
