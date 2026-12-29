@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -2216,9 +2216,63 @@ $('fyList').onclick = e => {
 // ---------------------------------------------------------------- settings
 $('avoidSet').innerHTML = AVOID.map(([k, l]) => `<label><input type="checkbox" data-av="${k}">${l}</label>`).join('');
 $('avoidSv').innerHTML = AVOID.map(([k, l]) => `<label><input type="checkbox" id="av_${k}" value="${k}">${l}</label>`).join('');
+function goalsPct(g) {
+  const pk = (+g.p || 0) * 4, ck = (+g.c || 0) * 4, fk = (+g.f || 0) * 9, tot = pk + ck + fk;
+  if (!(tot > 0)) return {p: 30, c: 40, f: 30};
+  const raw = [['p', pk / tot * 100], ['c', ck / tot * 100], ['f', fk / tot * 100]];
+  const fl = raw.map(([k, v]) => [k, Math.floor(v), v - Math.floor(v)]);
+  let rem = 100 - fl.reduce((a, x) => a + x[1], 0);
+  fl.sort((a, b) => b[2] - a[2]);
+  for (let i = 0; i < rem; i++) fl[i][1]++;
+  return Object.fromEntries(fl.map(([k, v]) => [k, v]));
+}
+function gramsFromPct(kcal, pct) {
+  const k = Math.max(0, +kcal || 0);
+  return {p: r0(k * pct.p / 100 / 4), c: r0(k * pct.c / 100 / 4), f: r0(k * pct.f / 100 / 9)};
+}
+function updPctBadge() {
+  const sum = (+$('gPp').value || 0) + (+$('gCp').value || 0) + (+$('gFp').value || 0);
+  const el = $('gPctSum');
+  el.textContent = sum === 100 ? '100%' : `${sum}% (must equal 100%)`;
+  el.classList.toggle('err', sum !== 100);
+  if (sum === 100 && $('setStatus').className.includes('err')) $('setStatus').textContent = '';
+  document.querySelectorAll('#gPresets button').forEach(b => {
+    const [p, c, f] = b.dataset.mp.split(',').map(Number);
+    b.classList.toggle('on', +$('gPp').value === p && +$('gCp').value === c && +$('gFp').value === f);
+  });
+  return sum;
+}
+function syncGramsFromKcalAndPct() {
+  const pct = {p: +$('gPp').value || 0, c: +$('gCp').value || 0, f: +$('gFp').value || 0};
+  const m = gramsFromPct(+$('gK').value || 0, pct);
+  $('gP').value = m.p; $('gC').value = m.c; $('gF').value = m.f;
+  updPctBadge();
+}
+function syncPctAndKcalFromGrams() {
+  const p = Math.max(0, +$('gP').value || 0), c = Math.max(0, +$('gC').value || 0), f = Math.max(0, +$('gF').value || 0);
+  const k = r0(p * 4 + c * 4 + f * 9);
+  if (k > 0) {
+    $('gK').value = k;
+    const pct = goalsPct({p, c, f});
+    $('gPp').value = pct.p; $('gCp').value = pct.c; $('gFp').value = pct.f;
+  }
+  updPctBadge();
+}
+$('gK').oninput = syncGramsFromKcalAndPct;
+['gPp', 'gCp', 'gFp'].forEach(id => $(id).oninput = syncGramsFromKcalAndPct);
+['gP', 'gC', 'gF'].forEach(id => $(id).oninput = syncPctAndKcalFromGrams);
+$('gPresets').onclick = e => {
+  const b = e.target.closest('[data-mp]'); if (!b) return;
+  const [p, c, f] = b.dataset.mp.split(',');
+  $('gPp').value = p; $('gCp').value = c; $('gFp').value = f;
+  syncGramsFromKcalAndPct();
+};
 function openSettings() {
-  const g = S.goals, mi = micro();
+  const g = S.goals, mi = micro(), pct = g.pct || goalsPct(g);
   [['gK','kcal'],['gP','p'],['gC','c'],['gF','f'],['gW','water']].forEach(([i, k]) => $(i).value = g[k]);
+  $('gPp').value = pct.p; $('gCp').value = pct.c; $('gFp').value = pct.f;
+  updPctBadge();
+  $('setStatus').textContent = '';
   $('gNa').value = mi.na.v; $('gFib').value = mi.fib.v; $('usdaKey').value = S.usdaKey; $('geminiKey').value = S.geminiKey || ''; $('gemStatus').textContent = '';
   document.querySelectorAll('[data-av]').forEach(c => c.checked = S.avoid.includes(c.dataset.av));
   $('impText').hidden = true; $('impGo').hidden = true;
@@ -2226,12 +2280,21 @@ function openSettings() {
 }
 $('setBtn').onclick = openSettings;
 $('saveSet').onclick = () => {
-  S.goals = {...S.goals, kcal: +$('gK').value || 2000, p: +$('gP').value || 100, c: +$('gC').value || 200, f: +$('gF').value || 70, water: clamp(+$('gW').value || 8, 1, 20)};
+  const sum = updPctBadge();
+  if (sum !== 100) {
+    $('setStatus').className = 'status err';
+    $('setStatus').textContent = `Macro percentages must add up to 100% (currently ${sum}%).`;
+    return;
+  }
+  const kcal = +$('gK').value || 2000;
+  const pct = {p: +$('gPp').value || 0, c: +$('gCp').value || 0, f: +$('gFp').value || 0};
+  const m = gramsFromPct(kcal, pct);
+  S.goals = {...S.goals, kcal, p: m.p, c: m.c, f: m.f, pct, water: clamp(+$('gW').value || 8, 1, 20)};
   S.plan = S.plan || {notes: [], warn: [], prio: [], micro: defaultMicro(S.goals.kcal), sfatPct: 10};
   if (+$('gNa').value) S.plan.micro.na.v = +$('gNa').value;
   if (+$('gFib').value) S.plan.micro.fib.v = +$('gFib').value;
   S.plan.micro.sfat.v = r0(S.goals.kcal * (S.plan.sfatPct || 10) / 100 / 9);
-  const customNote = {custom: 1, t: `${S.goals.kcal.toLocaleString()} kcal, protein ${S.goals.p} g, carbs ${S.goals.c} g, fat ${S.goals.f} g.`, why: 'Custom targets saved in Settings.'};
+  const customNote = {custom: 1, t: `${S.goals.kcal.toLocaleString()} kcal, protein ${S.goals.p} g (${pct.p}%), carbs ${S.goals.c} g (${pct.c}%), fat ${S.goals.f} g (${pct.f}%).`, why: 'Custom targets saved in Settings (macros locked to percentages).'};
   const restNotes = (S.plan.notes || []).filter(n => !n.custom);
   S.plan = {...S.plan, notes: [customNote, ...restNotes]};
   save('goals', 'plan'); renderAll(); hide('shSettings'); toast('Targets saved');
@@ -2461,7 +2524,7 @@ function svGo(n) {
 $('svNext').onclick = () => {
   const err = svValidate(); if (err) { $('svStatus').textContent = err; $('svStatus').className = 'status err'; return; }
   if (svStep < 5) return svGo(svStep + 1);
-  S.profile = collect(); S.avoid = S.profile.avoid; S.goals = {...S.goals, ...svRes.goals}; S.plan = svRes.plan;
+  S.profile = collect(); S.avoid = S.profile.avoid; S.goals = {...S.goals, ...svRes.goals, pct: goalsPct(svRes.goals)}; S.plan = svRes.plan;
   save('profile', 'avoid', 'goals', 'plan'); renderAll(); hideAll(); toast('Your personal targets are set');
 };
 $('svBack').onclick = () => svGo(svStep - 1);
