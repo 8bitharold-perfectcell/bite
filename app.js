@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '13';
+const APP_VERSION = '14';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -46,7 +46,7 @@ const ls = {
 const S = {
   goals: ls.get('goals', {kcal:2200,p:140,c:230,f:75,water:8}),
   profile: ls.get('profile', null), plan: ls.get('plan', null),
-  entries: ls.get('entries', []), water: ls.get('water', {}), myFoods: ls.get('myFoods', []),
+  entries: ls.get('entries', []), water: ls.get('water', {}), myFoods: ls.get('myFoods', []), myRecipes: ls.get('myRecipes', []),
   favs: ls.get('favs', []), rswaps: ls.get('rswaps', {}), dismissed: ls.get('dismissed', {}),
   avoid: ls.get('avoid', []), usdaKey: ls.get('usdaKey', ''), geminiKey: ls.get('geminiKey', ''), uses: ls.get('uses', {}),
   week: ls.get('week', []), made: ls.get('made', []), nope: ls.get('nope', []), groc: {done: {}, extra: [], gone: {}, ...ls.get('groc', {})},
@@ -54,7 +54,8 @@ const S = {
 function save(...keys) { (keys.length ? keys : Object.keys(S)).forEach(k => ls.set(k, S[k])); }
 
 // ---------------------------------------------------------------- food bank
-let BANK = [], RECIPES = [], SWAPS = {}, KEYWORDS = [];
+let BANK = [], BASE_RECIPES = [], RECIPES = [], SWAPS = {}, KEYWORDS = [];
+function syncRecipes() { RECIPES = [...(S.myRecipes || []), ...BASE_RECIPES]; nutrCache.clear(); featCache.clear(); }
 const today = () => key(new Date());
 let lastToday = today();
 let day = new Date();
@@ -97,7 +98,7 @@ function calc(food, amt, ui) {
   return o;
 }
 const gIdx = f => f.units.findIndex(u => u[0] === 'g');
-const srcLabel = s => ({found:'USDA Foundation', fndds:'USDA FNDDS', sr:'USDA SR Legacy', chain:'Restaurant', brand:'Brand', label:'Product label', custom:'My food', off:'Open Food Facts', usda:'USDA Branded', ai:'AI estimate'}[s] || '');
+const srcLabel = s => ({found:'USDA Foundation', fndds:'USDA FNDDS', sr:'USDA SR Legacy', chain:'Restaurant', brand:'Brand', label:'Product label', custom:'My food', meal:'Saved meal', off:'Open Food Facts', usda:'USDA Branded', ai:'AI estimate'}[s] || '');
 
 // ---------------------------------------------------------------- search
 let IDX = [];
@@ -204,7 +205,7 @@ async function boot() {
     const [fb, rc] = await Promise.all([
       fetchJSON('data/foods.json', n => { $('bootBar').style.width = Math.min(95, n / 2.6e6 * 95) + '%'; $('bootTxt').textContent = `Loading your food bank… ${(n / 1e6).toFixed(1)} MB`; }),
       fetchJSON('data/recipes.json')]);
-    BANK = fb.foods; RECIPES = rc.recipes; S.favs = S.favs.filter(id => RECIPES.some(r => r.id === id)); SWAPS = rc.swaps; KEYWORDS = rc.keywords.map(([p, c]) => [new RegExp(p, 'i'), c]);
+    BANK = fb.foods; BASE_RECIPES = rc.recipes; syncRecipes(); S.favs = S.favs.filter(id => RECIPES.some(r => r.id === id)); SWAPS = rc.swaps; KEYWORDS = rc.keywords.map(([p, c]) => [new RegExp(p, 'i'), c]);
     buildIndex();
     $('bootBar').style.width = '100%';
     $('boot').style.opacity = 0; setTimeout(() => $('boot').hidden = true, 300);
@@ -290,20 +291,30 @@ function renderToday() {
   const carbMeal = conds().some(c => c === 't1d' || c === 't2d');
   $('meals').innerHTML = MEALS.map(m => {
     const it = list.filter(e => e.meal === m), mt = totals(it);
-    return `<div class="meal"><div class="mh"><h3>${m}</h3><span class="k">${r0(mt.kcal)} kcal${carbMeal ? `<br>${r0(mt.c)} g carbs` : ''}</span><button class="add" data-add="${m}" aria-label="Add to ${m}">+</button></div>${it.length ? it.map(e => `<div class="item"><button class="edit" data-ed="${esc(e.id)}"><div class="n"><div>${esc(e.name)}</div><small>${esc(e.qty)} · P ${r0(e.p)} · C ${r0(e.c)} · F ${r0(e.f)}</small></div><span class="kc">${r0(e.kcal)}</span></button><button class="del" data-del="${esc(e.id)}" aria-label="Delete ${esc(e.name)}">×</button></div>`).join('') : '<div class="empty">Nothing yet</div>'}</div>`;
+    return `<div class="meal"><div class="mh"><h3>${m}</h3><span class="k">${r0(mt.kcal)} kcal${carbMeal ? `<br>${r0(mt.c)} g carbs` : ''}</span>${it.length ? `<button class="savebtn" data-savemeal="${m}" aria-label="Save ${m} as meal or recipe">Save</button>` : ''}<button class="add" data-add="${m}" aria-label="Add to ${m}">+</button></div>${it.length ? it.map(e => `<div class="item"><button class="edit" data-ed="${esc(e.id)}"><div class="n"><div>${esc(e.name)}</div><small>${esc(e.qty)} · P ${r0(e.p)} · C ${r0(e.c)} · F ${r0(e.f)}</small></div><span class="kc">${r0(e.kcal)}</span></button><button class="del" data-del="${esc(e.id)}" aria-label="Delete ${esc(e.name)}">×</button></div>`).join('') : '<div class="empty">Nothing yet</div>'}</div>`;
   }).join('');
   const w = S.water[key(day)] || 0, wg = g.water || 8;
   $('water').innerHTML = Array.from({length: wg}, (_, i) => `<button class="glass${i < w ? ' on' : ''}" data-w="${i}" aria-label="Glass ${i + 1}"><i></i></button>`).join('');
   $('waterLbl').textContent = `${w} of ${wg} glasses`;
   const fl = conds().includes('dial'); $('waterNote').hidden = !fl; $('waterNote').textContent = fl ? 'On dialysis, follow the fluid limit your care team gave you. Change the glass count in Settings.' : '';
   $('surveyCta').hidden = !!S.profile;
-  renderWeek(); renderRecent(); renderNutrients(); renderPlan();
+  renderWeek(); renderSavedMeals(); renderRecent(); renderNutrients(); renderPlan();
 }
 function renderWeek() {
   const days = Array.from({length: 7}, (_, i) => addDays(day, i - 6)), vals = days.map(d => totals(dayEntries(key(d))).kcal);
   const max = Math.max(S.goals.kcal * 1.25, ...vals, 1), logged = vals.filter(v => v > 0);
   $('week').innerHTML = `<div class="goalline" style="bottom:calc(32px + ${S.goals.kcal / max} * (100% - 46px))"></div>` + days.map((d, i) => `<button class="wk${vals[i] > S.goals.kcal ? ' over' : ''}${vals[i] === 0 ? ' emptyday' : ''}${key(d) === key(day) ? ' today' : ''}" data-day="${key(d)}" aria-label="${d.toLocaleDateString(undefined, {weekday:'long', month:'short', day:'numeric'})}: ${r0(vals[i])} kcal"><span class="barwrap"><i style="height:${vals[i] / max * 100}%"></i></span><span>${d.toLocaleDateString(undefined, {weekday:'narrow'})}</span></button>`).join('');
   $('weekAvg').textContent = logged.length ? `Avg ${r0(logged.reduce((a, b) => a + b, 0) / logged.length).toLocaleString()} kcal` : '';
+}
+let savedMealsList = [];
+function renderSavedMeals() {
+  savedMealsList = (S.myFoods || []).filter(f => f.src === 'meal');
+  $('savedSec').hidden = !savedMealsList.length;
+  if (!savedMealsList.length) return;
+  $('savedMeals').innerHTML = savedMealsList.map((f, i) => {
+    const [ui, amt] = defaultUnit(f), n = calc(f, amt, ui);
+    return `<button class="chip" data-sm="${i}">${esc(f.name)}<b>${r0(n.kcal)}</b></button>`;
+  }).join('');
 }
 let recentItems = [];
 function renderRecent() {
@@ -388,11 +399,11 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('sc
 
 // ---------------------------------------------------------------- search sheet
 let srFilter = 'all', srMeal = null, srGen = 0, srOnlineT = null;
-function openSearch(meal) { srMeal = meal || null; $('q').value = ''; srFilter = 'all'; setChips(); renderSearch(); show('shSearch'); setTimeout(() => $('q').focus(), 320); }
+function openSearch(meal, filter = 'all') { srMeal = meal || null; $('q').value = ''; srFilter = filter; setChips(); renderSearch(); show('shSearch'); setTimeout(() => $('q').focus(), 320); }
 function setChips() { document.querySelectorAll('#srFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === srFilter)); }
 function foodRow(f, extra = '') {
   const [ui, amt] = defaultUnit(f), u = f.units[ui], n = calc(f, amt, ui);
-  const b = f.src === 'ai' ? '<span class="badge b4">AI est.</span>' : f.src === 'chain' ? '<span class="badge">Restaurant</span>' : f.src === 'brand' || f.src === 'off' || f.src === 'usda' ? '<span class="badge b3">Brand</span>' : f.id[0] === 'c' ? '<span class="badge b2">Mine</span>' : '';
+  const b = f.src === 'ai' ? '<span class="badge b4">AI est.</span>' : f.src === 'chain' ? '<span class="badge">Restaurant</span>' : f.src === 'brand' || f.src === 'off' || f.src === 'usda' ? '<span class="badge b3">Brand</span>' : f.src === 'meal' ? '<span class="badge b2">Saved meal</span>' : f.id[0] === 'c' ? '<span class="badge b2">Mine</span>' : '';
   return `<button class="res" data-fid="${esc(f.id)}"${extra}><div class="n"><div>${b}${esc(f.name)}</div><small>${amt} ${esc(u[0])}${u[1] && u[0] !== 'g' ? ` (${r0(u[1])} g)` : ''} · P ${r1(n.p)} · C ${r1(n.c)} · F ${r1(n.f)}</small></div><span class="kc">${r0(n.kcal)} kcal</span></button>`;
 }
 function renderSearch() {
@@ -473,9 +484,13 @@ function openFood(food, meal, amt, ui) {
   $('fdUnit').innerHTML = food.units.map((u, i) => `<option value="${i}">${esc(u[0])}${u[1] && u[0] !== 'g' && u[0] !== 'oz' ? ` (${r0(u[1])} g)` : ''}</option>`).join('');
   const du = defaultUnit(food);
   $('fdUnit').value = String(ui ?? du[0]); $('fdAmt').value = amt ?? du[1];
-  $('fdMeal').value = meal || srMeal || guessMeal();
+  $('fdMeal').value = meal || food.meal || srMeal || guessMeal();
   $('fdDel').hidden = food.id[0] !== 'c' || !S.myFoods.some(f => f.id === food.id);
-  updFood(); renderFoodSwaps(food);
+  $('fdDel').textContent = food.src === 'meal' ? 'Delete this saved meal' : 'Delete this custom food';
+  updFood();
+  if (food.src === 'meal' && food.items?.length) {
+    $('fdSwaps').innerHTML = `<div class="swaps card"><h3>What’s in this meal</h3>${food.items.map(it => `<div class="nut"><span>${esc(it.name)}</span><span>${esc(it.qty)}</span><span>${r0(it.kcal)} kcal</span></div>`).join('')}</div>`;
+  } else renderFoodSwaps(food);
   show('shFood');
 }
 function updFood() {
@@ -490,7 +505,7 @@ $('fdLog').onclick = () => {
   addEntries([makeEntry(f, amt, +$('fdUnit').value, $('fdMeal').value)], `Added ${f.name.split(',')[0]} to ${$('fdMeal').value}`);
   hideAll();
 };
-$('fdDel').onclick = () => { S.myFoods = S.myFoods.filter(f => f.id !== fd.food.id); save('myFoods'); hide('shFood'); renderSearch(); toast('Custom food deleted'); };
+$('fdDel').onclick = () => { const wasMeal = fd.food.src === 'meal'; S.myFoods = S.myFoods.filter(f => f.id !== fd.food.id); save('myFoods'); hide('shFood'); renderToday(); renderSearch(); toast(wasMeal ? 'Saved meal deleted' : 'Custom food deleted'); };
 
 // ---------------------------------------------------------------- smart swaps
 function swapCatFor(name) { for (const [re, c] of KEYWORDS) if (re.test(name)) return c; return null; }
@@ -1570,6 +1585,136 @@ $('phLog').onclick = () => {
   hideAll();
 };
 
+// ---------------------------------------------------------------- save logged meal as common food or recipe
+let smEntries = [], smMealName = 'Breakfast';
+function entryNutArray(e) {
+  return NUT.map(k => k === 'kcal' ? (+e.kcal || 0) : k === 'p' ? (+e.p || 0) : k === 'c' ? (+e.c || 0) : k === 'f' ? (+e.f || 0) : (e.m && e.m[k] != null ? +e.m[k] : null));
+}
+function openSaveMeal(meal) {
+  smMealName = meal;
+  smEntries = dayEntries().filter(e => e.meal === meal);
+  if (!smEntries.length) return toast('Log at least one food first');
+  $('smTitle').textContent = `Save ${meal}`;
+  setRadio('smType', 'food');
+  $('smName').value = '';
+  $('smName').placeholder = meal === 'Breakfast' ? 'e.g. Go-to breakfast' : meal === 'Snacks' ? 'e.g. Post-workout snack' : 'e.g. Chicken & rice bowl';
+  $('smServ').value = '1';
+  $('smCat').value = meal === 'Breakfast' ? 'breakfast' : meal === 'Snacks' ? 'side' : 'main';
+  $('smSteps').value = '';
+  $('smStatus').textContent = '';
+  $('smItems').innerHTML = smEntries.map((e, i) => `<label><input type="checkbox" data-smi="${i}" checked><span class="smn">${esc(e.name)}<small>${esc(e.qty)}</small></span><span class="smk">${r0(e.kcal)} kcal</span></label>`).join('');
+  syncSaveMealUI();
+  updSaveMealMacros();
+  show('shSaveMeal');
+  setTimeout(() => $('smName').focus(), 320);
+}
+function syncSaveMealUI() {
+  const isRec = radio('smType') === 'recipe';
+  $('smCatWrap').hidden = !isRec;
+  $('smStepsWrap').hidden = !isRec;
+  $('smDesc').textContent = isRec
+    ? 'Saves to Recipes with ingredients, servings, nutrition & grocery list support.'
+    : 'Quick-log in 1 tap from Today, Search › My foods, or Speak.';
+  $('smSave').textContent = isRec ? 'Save to My recipes' : 'Save as common food';
+}
+function selectedSmEntries() {
+  const checks = [...$('smItems').querySelectorAll('input[data-smi]')];
+  if (!checks.length) return smEntries;
+  return checks.filter(c => c.checked).map(c => smEntries[+c.dataset.smi]).filter(Boolean);
+}
+function updSaveMealMacros() {
+  const chosen = selectedSmEntries(), sv = Math.max(0.25, +$('smServ').value || 1);
+  const t = totals(chosen);
+  $('smMacros').innerHTML = `<div><b>${r0(t.kcal / sv)}</b>kcal${sv !== 1 ? '/sv' : ''}</div><div><b>${r1(t.p / sv)}g</b>protein</div><div><b>${r1(t.c / sv)}g</b>carbs</div><div><b>${r1(t.f / sv)}g</b>fat</div>`;
+}
+document.querySelectorAll('input[name=smType]').forEach(el => el.onchange = syncSaveMealUI);
+$('smServ').oninput = updSaveMealMacros;
+$('smItems').onchange = updSaveMealMacros;
+$('smSave').onclick = () => {
+  const name = $('smName').value.trim();
+  const chosen = selectedSmEntries();
+  const sv = +$('smServ').value;
+  if (!name) { $('smStatus').className = 'status err'; $('smStatus').textContent = 'Give this meal a name.'; return; }
+  if (!chosen.length) { $('smStatus').className = 'status err'; $('smStatus').textContent = 'Keep at least one food checked.'; return; }
+  if (!(sv > 0)) { $('smStatus').className = 'status err'; $('smStatus').textContent = 'Servings must be greater than 0.'; return; }
+  const isRec = radio('smType') === 'recipe';
+  // Sum all 15 nutrients across selected items
+  const sum = NUT.map(() => 0), hasData = NUT.map(() => false);
+  let totG = 0, allHaveG = true;
+  chosen.forEach(e => {
+    const nv = entryNutArray(e);
+    nv.forEach((val, j) => { if (val != null) { sum[j] += val; hasData[j] = true; } });
+    if (e.g > 0) totG += +e.g; else allHaveG = false;
+  });
+  const perSv = sum.map((v, j) => hasData[j] ? v / sv : null);
+  if (!isRec) {
+    // Save as a reusable common food / saved meal in S.myFoods
+    const perG = allHaveG && totG > 0;
+    const servG = perG ? r1(totG / sv) : null;
+    const scale = perG ? 100 / servG : 1;
+    const food = {
+      id: 'c_meal_' + Date.now().toString(36),
+      name,
+      src: 'meal',
+      meal: smMealName,
+      per: perG ? '100g' : 'item',
+      v: perSv.map(x => x == null ? null : Math.round(x * scale * 100) / 100),
+      units: perG ? [['serving', servG], ['g', 1], ['oz', 28.35]] : [['serving', null]],
+      items: chosen.map(e => ({name: e.name, qty: e.qty, kcal: r0(e.kcal)}))
+    };
+    S.myFoods.unshift(food);
+    save('myFoods');
+    renderToday();
+    hide('shSaveMeal');
+    toast(`Saved “${name}” to Saved meals & My foods`);
+  } else {
+    // Save as a full recipe in S.myRecipes
+    const steps = $('smSteps').value.split('\n').map(s => s.trim()).filter(Boolean);
+    const ing = chosen.map(e => {
+      const bankIdx = e.fid && e.fid[0] === 'b' ? +e.fid.slice(1) : null;
+      const useBank = bankIdx != null && BANK[bankIdx] && e.g > 0;
+      return {
+        f: useBank ? bankIdx : null,
+        g: e.g > 0 ? r1(e.g) : 0,
+        t: `${e.qty} ${e.name}`.trim(),
+        n: e.name.split(',')[0].trim(),
+        qty: e.qty,
+        cat: useBank ? (swapCatFor(e.name) || '') : '',
+        has: [],
+        nut: useBank ? null : entryNutArray(e).map(x => x == null ? 0 : Math.round(x * 100) / 100)
+      };
+    });
+    const kc = perSv[0] || 0, pr = perSv[1] || 0, cb = perSv[2] || 0, fib = perSv[4] || 0, sf = perSv[5] || 0, na = perSv[6] || 0;
+    const tags = [];
+    if ((kc > 0 && pr * 4 / kc >= 0.28) || pr >= 25) tags.push('high-protein');
+    if (cb - fib <= 25) tags.push('low-carb');
+    if (kc <= 400) tags.push('under-400');
+    if (hasData[6] && na <= 500) tags.push('low-sodium');
+    if (fib >= 7) tags.push('high-fiber');
+    if (kc > 0 && sf * 9 / kc <= 0.08 && (!hasData[6] || na <= 600)) tags.push('heart-healthy');
+    const recObj = {
+      id: 'u' + Date.now().toString(36),
+      name,
+      meal: $('smCat').value || 'main',
+      cat: 'My Recipe',
+      area: 'Saved meal',
+      servings: sv,
+      img: '',
+      custom: 1,
+      tags,
+      diets: [],
+      steps,
+      ing
+    };
+    S.myRecipes = [recObj, ...(S.myRecipes || [])];
+    syncRecipes();
+    save('myRecipes');
+    hide('shSaveMeal');
+    if (page === 'recipes') setTab(rTab);
+    toast(`Saved “${name}” to My recipes`);
+  }
+};
+
 // ---------------------------------------------------------------- edit entry
 let editing = null;
 function openEdit(id) {
@@ -1637,8 +1782,9 @@ function recipeNutr(r) {
   r.ing.forEach((ing, i) => {
     let fi = ing.f, g = ing.g;
     if (sw[i] != null && SWAPS[ing.cat]?.[sw[i]]) { const s = SWAPS[ing.cat][sw[i]]; fi = s.f; g = ing.g * s.r; }
-    const row = BANK[fi]; if (!row) return; // tiny amounts that aren't counted
-    NUT.forEach((k, j) => tot[k] += (row[3 + j] || 0) * g / 100);
+    const row = fi != null ? BANK[fi] : null;
+    if (row && g > 0) NUT.forEach((k, j) => tot[k] += (row[3 + j] || 0) * g / 100);
+    else if (ing.nut) NUT.forEach((k, j) => tot[k] += (ing.nut[j] || 0));
   });
   const res = Object.fromEntries(NUT.map(k => [k, tot[k] / r.servings]));
   nutrCache.set(ck, res);
@@ -1680,16 +1826,20 @@ function renderRecipes() {
   const top = [...picks.filter(x => x.r.meal === meal).slice(0, 3), ...picks.filter(x => x.r.meal !== meal)].slice(0, 6);
   $('rPickWhy').textContent = S.profile ? (S.profile.goal === 'lose' ? 'For fat loss' : S.profile.goal === 'gain' ? 'For muscle gain' : 'For maintenance') : '';
   $('rPicks').innerHTML = top.map(x => rCard(x, true)).join('');
-  $('rMeal').innerHTML = [['all','All'],['fav','♥ Favorites'],['breakfast','Breakfast'],['main','Mains'],['side','Sides & starters'],['dessert','Desserts']].map(([k, l]) => `<button data-m="${k}" class="${rMeal === k ? 'on' : ''}">${l}</button>`).join('');
+  const mealTabs = [['all','All']];
+  if (S.myRecipes?.length) mealTabs.push(['mine', '★ Mine']);
+  mealTabs.push(['fav','♥ Favorites'],['breakfast','Breakfast'],['main','Mains'],['side','Sides & starters'],['dessert','Desserts']);
+  if (rMeal === 'mine' && !S.myRecipes?.length) rMeal = 'all';
+  $('rMeal').innerHTML = mealTabs.map(([k, l]) => `<button data-m="${k}" class="${rMeal === k ? 'on' : ''}">${l}</button>`).join('');
   $('rTags').innerHTML = ['high-protein','low-carb','under-400','high-fiber','low-sodium','heart-healthy','vegan','vegetarian','gluten-free','dairy-free'].map(t => `<button data-t="${t}" class="${rTag === t ? 'on' : ''}">${TAGLBL[t]}</button>`).join('');
   const q = $('rSearch').value.trim().toLowerCase();
-  let list = scored.filter(x => (rMeal === 'all' || (rMeal === 'fav' ? S.favs.includes(x.r.id) : x.r.meal === rMeal))
+  let list = scored.filter(x => (rMeal === 'all' || (rMeal === 'mine' ? !!x.r.custom : rMeal === 'fav' ? S.favs.includes(x.r.id) : x.r.meal === rMeal))
     && (!rTag || x.r.tags.includes(rTag) || x.r.diets.includes(rTag))
     && (!q || (x.r.name + ' ' + x.r.area + ' ' + x.r.cat).toLowerCase().includes(q) || x.r.ing.some(i => i.t.toLowerCase().includes(q))));
   list.sort((x, y) => (!!x.cf - !!y.cf) || y.s - x.s); // recipes that already fit your diet first
   $('rPickSec').hidden = !!(q || rTag || rMeal !== 'all');
   const shown = list.slice(0, rShow);
-  $('rList').innerHTML = list.length ? shown.map(x => rCard(x, false)).join('') + (list.length > rShow ? `<button class="btn ghost" id="rMore">Show more (${list.length - rShow} left)</button>` : '') : `<p class="hint">${rMeal === 'fav' ? 'Tap ♡ on a recipe to save it here.' : 'No recipes match.'}</p>`;
+  $('rList').innerHTML = list.length ? shown.map(x => rCard(x, false)).join('') + (list.length > rShow ? `<button class="btn ghost" id="rMore">Show more (${list.length - rShow} left)</button>` : '') : `<p class="hint">${rMeal === 'fav' ? 'Tap ♡ on a recipe to save it here.' : rMeal === 'mine' ? 'Tap Save on any meal on Today to create your first recipe.' : 'No recipes match.'}</p>`;
   $('rCount').textContent = `${list.length} recipe${list.length === 1 ? '' : 's'}`;
 }
 let rShow = 30;
@@ -1717,10 +1867,13 @@ function openRecipe(id, meal) {
   $('rcName').textContent = rc.name; $('rcFav').textContent = S.favs.includes(rc.id) ? '♥' : '♡';
   $('rcMeta').textContent = [rc.area, MEALLBL[rc.meal], `${serves(rc)}${rc.est ? ' (estimated)' : ''}`].filter(Boolean).join(' · ');
   $('rcImg').hidden = !rc.img; if (rc.img) { $('rcImg').src = rc.img; $('rcImg').alt = rc.name; }
-  $('rcNote').textContent = (rc.img?.includes('themealdb.com') || rc.src) ? 'Recipe and photo from TheMealDB. Nutrition is calculated by Bite from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.' : 'Original Bite recipe. Nutrition is calculated from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.';
+  $('rcNote').textContent = rc.custom ? 'Your saved recipe. Nutrition is calculated from the foods you logged.' : (rc.img?.includes('themealdb.com') || rc.src) ? 'Recipe and photo from TheMealDB. Nutrition is calculated by Bite from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.' : 'Original Bite recipe. Nutrition is calculated from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.';
   $('rcLinks').innerHTML = [rc.src && `<a href="${esc(rc.src)}" target="_blank" rel="noopener">Original recipe ↗</a>`, rc.yt && `<a href="${esc(rc.yt)}" target="_blank" rel="noopener">Watch the video ↗</a>`].filter(Boolean).join('');
   $('rcTags').innerHTML = [...rc.tags, ...rc.diets.filter(d => ['vegan','vegetarian','gluten-free','dairy-free'].includes(d))].map(t => `<span>${TAGLBL[t] || t}</span>`).join('');
-  $('rcSteps').innerHTML = rc.steps.map(s => `<li>${esc(s)}</li>`).join('');
+  const hasSteps = !!(rc.steps && rc.steps.length);
+  $('rcStepsH').hidden = !hasSteps; $('rcSteps').hidden = !hasSteps;
+  $('rcSteps').innerHTML = hasSteps ? rc.steps.map(s => `<li>${esc(s)}</li>`).join('') : '';
+  $('rcDel').hidden = !rc.custom;
   $('rcMeal').value = meal || {breakfast: 'Breakfast', main: new Date().getHours() < 15 ? 'Lunch' : 'Dinner', side: 'Dinner', dessert: 'Snacks'}[rc.meal];
   renderRecipe(); updWkBox(); show('shRecipe');
 }
@@ -1742,7 +1895,7 @@ function renderRecipe() {
     const opts = ing.f == null ? [] : swapOptions(ing.cat), s = sw[i] != null ? SWAPS[ing.cat]?.[sw[i]] : null, bad = cf.has(i);
     const goalSwap = !bad && !s && opts.some(o => o.good.some(g => need.slice(0, 4).includes(g)));
     const btn = opts.length ? `<button class="swapbtn" data-swi="${i}">${s ? 'Undo' : bad ? 'Swap' : goalSwap ? 'Smart swap' : 'Swap'}</button>` : '';
-    const body = s ? `<span>${esc(s.label)}</span><small>${r0(ing.g * s.r)} g · swapped for ${esc(ing.t)}</small>` : `<span>${esc(ing.t)}</span><small>${ing.f == null ? 'tiny amount, not counted' : (ing.g < 10 ? r1(ing.g) : r0(ing.g)) + ' g'}${bad ? ' · contains ' + esc(ing.has.filter(h => a.has(h) || h === 'oats').join(', ')) : ''}</small>`;
+    const body = s ? `<span>${esc(s.label)}</span><small>${r0(ing.g * s.r)} g · swapped for ${esc(ing.t)}</small>` : `<span>${esc(ing.t)}</span><small>${ing.f == null ? (ing.nut ? `${r0(ing.nut[0])} kcal${ing.g ? ' · ' + r0(ing.g) + ' g' : ''}` : 'tiny amount, not counted') : (ing.g < 10 ? r1(ing.g) : r0(ing.g)) + ' g'}${bad ? ' · contains ' + esc(ing.has.filter(h => a.has(h) || h === 'oats').join(', ')) : ''}</small>`;
     const list = openSw === i && !s ? `<div class="swaplist">${opts.map(o => { const sf = bankFood(o.f), sn = calc(sf, ing.g * o.r / rc.servings, gIdx(sf)), on = calc(bankFood(ing.f), ing.g / rc.servings, gIdx(bankFood(ing.f))); const dk = sn.kcal - on.kcal; return `<button data-pick="${i}:${o.i}"><b>${esc(o.label)}</b><small>${esc(o.tip)} · ${dk > 0 ? '+' : ''}${r0(dk)} kcal a serving</small></button>`; }).join('')}</div>` : '';
     return `<li class="${bad ? 'bad' : ''}"><div>${body}${list}</div>${btn}</li>`;
   }).join('');
@@ -1768,6 +1921,18 @@ $('rcLog').onclick = () => {
   const food = {id: 'c_r_' + rc.id, name: rc.name, src: 'custom', per: 'item', v: NUT.map(k => n[k]), units: [['serving', null]]};
   const e = makeEntry(food, p, 0, $('rcMeal').value); e.recipe = rc.id; e.fid = null; e.snap = {v: food.v, per: 'item', units: food.units, name: rc.name};
   addEntries([e], `Added ${rc.name} to ${$('rcMeal').value}`); hideAll();
+};
+$('rcDel').onclick = () => {
+  if (!rc?.custom) return;
+  const id = rc.id, nm = rc.name;
+  S.myRecipes = (S.myRecipes || []).filter(r => r.id !== id);
+  S.favs = S.favs.filter(x => x !== id);
+  S.week = S.week.filter(w => w.id !== id);
+  syncRecipes();
+  save('myRecipes', 'favs', 'week');
+  hide('shRecipe'); wkBadge();
+  if (page === 'recipes') setTab(rTab);
+  toast(`Deleted “${nm}”`);
 };
 
 // ---------------------------------------------------------------- this week & grocery list
@@ -1887,15 +2052,16 @@ function groceries() {
       if (s) { f = s.f; g = ing.g * s.r * k; name = s.label; }
       if (f == null && /^(water|ice)/i.test(name)) return;
       const key = f == null ? 'n:' + name.toLowerCase() : 'f' + f;
-      const it = items.get(key) || {key, f, g: 0, names: {}, from: new Set()};
+      const it = items.get(key) || {key, f, g: 0, names: {}, from: new Set(), qtys: []};
       it.g += g; it.names[name] = (it.names[name] || 0) + 1; it.from.add(r.name);
+      if (f == null && ing.qty) it.qtys.push(ing.qty);
       items.set(key, it);
     });
   }
   return [...items.values()].filter(it => !S.groc.gone[it.key]).map(it => {
     const row = it.f != null ? BANK[it.f] : null;
     const name = cap(Object.entries(it.names).sort((a, b) => b[1] - a[1])[0][0]);
-    return {...it, name, aisle: row ? aisleOf(row) : 'Spices & seasonings', amt: row ? amountText(it.f, it.g, name) : ''};
+    return {...it, name, aisle: row ? aisleOf(row) : (it.qtys?.length ? 'Other' : 'Spices & seasonings'), amt: row ? amountText(it.f, it.g, name) : (it.qtys?.length ? esc(it.qtys[0]) : '')};
   }).filter(it => !(it.f != null && /^Water, (tap|municipal)/i.test(BANK[it.f][0])));
 }
 function renderWeekPlan() {
@@ -2094,7 +2260,7 @@ $('expBtn').onclick = async () => {
 };
 $('impBtn').onclick = () => { $('impText').hidden = false; $('impGo').hidden = false; $('impText').value = ''; $('impText').focus(); };
 $('impGo').onclick = () => {
-  try { const d = JSON.parse($('impText').value); if (d.app !== 'bite') throw 0; Object.keys(S).forEach(k => { if (k in d) S[k] = d[k]; }); nutrCache.clear(); save(); renderAll(); hide('shSettings'); toast('Backup restored'); }
+  try { const d = JSON.parse($('impText').value); if (d.app !== 'bite') throw 0; Object.keys(S).forEach(k => { if (k in d) S[k] = d[k]; }); syncRecipes(); save(); renderAll(); hide('shSettings'); toast('Backup restored'); }
   catch { toast('That doesn’t look like a Bite backup.'); }
 };
 
@@ -2324,9 +2490,17 @@ $('next').onclick = () => { if (key(day) < today()) { day = addDays(day, 1); ren
 $('meals').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.add) openSearch(b.dataset.add);
+  if (b.dataset.savemeal) openSaveMeal(b.dataset.savemeal);
   if (b.dataset.del) { const x = S.entries.find(z => z.id === b.dataset.del); S.entries = S.entries.filter(z => z.id !== b.dataset.del); save('entries'); renderToday(); toast('Removed ' + x.name, () => { S.entries.push(x); save('entries'); renderToday(); }); }
   if (b.dataset.ed) openEdit(b.dataset.ed);
 };
+$('savedMeals').onclick = e => {
+  const b = e.target.closest('[data-sm]'); if (!b) return;
+  const f = savedMealsList[+b.dataset.sm]; if (!f) return;
+  const [ui, amt] = defaultUnit(f), m = f.meal || guessMeal();
+  addEntries([makeEntry(f, amt, ui, m)], `Added ${f.name} to ${m}`);
+};
+$('manageSaved').onclick = () => openSearch(null, 'mine');
 $('week').onclick = e => {
   const b = e.target.closest('[data-day]'); if (!b) return;
   const [y, m, d] = b.dataset.day.split('-').map(Number);

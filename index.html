@@ -50,6 +50,10 @@
   <div class="quickbar">
     <button class="qcard" id="todayPhoto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg><span><b>Snap meal photo</b><small>AI estimates portions &amp; macros</small></span></button>
   </div>
+  <section id="savedSec" hidden>
+    <div class="sh"><h2>Saved meals</h2><button class="link" id="manageSaved">Manage</button></div>
+    <div class="recent" id="savedMeals"></div>
+  </section>
   <section>
     <div class="sh"><h2>Quick add again</h2><small>Tap to log</small></div>
     <div class="recent" id="recent"></div>
@@ -285,6 +289,34 @@
   </div>
 </div>
 
+<!-- save logged meal as common food or recipe -->
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="smTitle" id="shSaveMeal">
+  <div class="wrap">
+    <div class="grab"></div>
+    <div class="shtop"><h2 id="smTitle">Save meal</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <div class="seg" id="smTypeSeg">
+      <label><input type="radio" name="smType" value="food" checked>Common food / meal</label>
+      <label><input type="radio" name="smType" value="recipe">My recipe</label>
+    </div>
+    <p class="hint" id="smDesc">Quick-log in 1 tap from Today, Search › My foods, or Speak.</p>
+    <label for="smName">Name</label>
+    <input id="smName" placeholder="e.g. Go-to breakfast or Chicken &amp; rice bowl" autocomplete="off">
+    <div class="row2">
+      <div><label for="smServ">Servings</label><input id="smServ" type="number" inputmode="decimal" step="any" min="0.25" value="1"></div>
+      <div id="smCatWrap" hidden><label for="smCat">Category</label><select id="smCat"><option value="breakfast">Breakfast</option><option value="main">Main</option><option value="side">Side or snack</option><option value="dessert">Dessert</option></select></div>
+    </div>
+    <div class="big4" id="smMacros"></div>
+    <label>Included items (uncheck anything to skip)</label>
+    <div class="smitems" id="smItems"></div>
+    <div id="smStepsWrap" hidden>
+      <label for="smSteps">Prep / cooking notes (optional, one step per line)</label>
+      <textarea id="smSteps" rows="3" placeholder="Air fry chicken at 400°F for 12 min&#10;Serve over rice with sauce"></textarea>
+    </div>
+    <div class="status" id="smStatus" role="status"></div>
+    <button class="btn" id="smSave">Save</button>
+  </div>
+</div>
+
 <!-- edit entry -->
 <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="edTitle" id="shEdit">
   <div class="wrap">
@@ -318,7 +350,7 @@
     <div id="rcWarn"></div>
     <h3 id="rcIngH">Ingredients</h3>
     <ul class="ings" id="rcIngs"></ul>
-    <h3>Steps</h3>
+    <h3 id="rcStepsH">Steps</h3>
     <ol class="steps" id="rcSteps"></ol>
     <div class="rclinks" id="rcLinks"></div>
     <label for="rcMeal">Meal</label>
@@ -329,6 +361,7 @@
       <div class="stepper" id="rcWkStep" hidden><button id="rcWkMinus" aria-label="Fewer servings">−</button><span id="rcWkSv">4</span><button id="rcWkPlus" aria-label="More servings">+</button></div>
     </div>
     <p class="hint" id="rcWkHint" hidden>Servings you'll cook this week. Ingredients go on your grocery list.</p>
+    <button class="btn ghost" id="rcDel" hidden>Delete this recipe</button>
     <p class="note" id="rcNote">Recipe and photo from TheMealDB. Nutrition is calculated by Bite from USDA FoodData Central values for each ingredient, so check amounts if you change the recipe.</p>
   </div>
 </div>
