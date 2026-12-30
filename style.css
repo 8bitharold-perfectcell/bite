@@ -254,11 +254,15 @@ details.micro[open]{padding-bottom:10px}
 .scanframe{position:absolute;left:50%;top:42%;width:min(78vw,340px);height:min(42vw,180px);transform:translate(-50%,-50%);border-radius:20px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45);border:3px solid rgba(255,255,255,.9)}
 .scanframe i{position:absolute;left:8%;right:8%;top:50%;height:2px;background:var(--hot);box-shadow:0 0 12px var(--hot);animation:scanl 1.8s ease-in-out infinite}
 @keyframes scanl{0%,100%{transform:translateY(-60px)}50%{transform:translateY(60px)}}
-.scantop{position:absolute;top:max(12px,env(safe-area-inset-top));right:12px}
+.scantop{position:absolute;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;z-index:2}
+.scantools{display:flex;gap:8px}
+.scanpill{min-height:38px;padding:0 14px;border-radius:99px;background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.35);font-size:14px;font-weight:700;backdrop-filter:blur(6px)}
+.scanpill.on{background:var(--hot);color:var(--hotink);border-color:var(--hot)}
 .x.light{color:#fff;font-size:34px}
-.scanbot{position:absolute;left:0;right:0;bottom:0;padding:16px 20px calc(20px + env(safe-area-inset-bottom));text-align:center}
-.scanbot p{font:600 18px var(--fd);margin:0}
-.scanbot .btn.ghost{background:rgba(255,255,255,.15);color:#fff;border-color:rgba(255,255,255,.35)}
+.scanbot{position:absolute;left:0;right:0;bottom:0;padding:16px 16px calc(20px + env(safe-area-inset-bottom));text-align:center;z-index:2}
+.scanbot p{font:600 17px var(--fd);margin:0}
+.scanbot .btn.ghost{background:rgba(255,255,255,.16);color:#fff;border-color:rgba(255,255,255,.35);font-size:14px;padding:10px 6px}
+.scanacts{gap:8px}
 
 .toast{position:fixed;left:50%;bottom:calc(100px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:99px;font-weight:600;font-size:14px;opacity:0;transition:.25s;z-index:30;display:flex;gap:12px;align-items:center;max-width:calc(100% - 32px);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}

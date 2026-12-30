@@ -215,10 +215,24 @@
 
 <!-- scanner -->
 <div class="scanner" id="scanner" hidden role="dialog" aria-modal="true" aria-label="Barcode scanner">
-  <video id="video" playsinline muted></video>
+  <video id="video" autoplay playsinline muted></video>
   <div class="scanframe"><i></i></div>
-  <div class="scantop"><button class="x light" id="scanClose" aria-label="Close scanner">×</button></div>
-  <div class="scanbot"><p id="scanTxt">Point at a barcode</p><div class="row2"><button class="btn ghost" id="scanType">Type barcode</button><button class="btn ghost" id="scanPhoto">Photo AI</button></div></div>
+  <div class="scantop">
+    <div class="scantools">
+      <button class="scanpill" id="scanTorch" hidden aria-label="Toggle flashlight">🔦 Light</button>
+      <button class="scanpill" id="scanZoom" hidden aria-label="Toggle zoom">2×</button>
+    </div>
+    <button class="x light" id="scanClose" aria-label="Close scanner">×</button>
+  </div>
+  <input id="scanSnapIn" type="file" accept="image/*" capture="environment" hidden>
+  <div class="scanbot">
+    <p id="scanTxt">Point at a barcode</p>
+    <div class="row3 scanacts">
+      <button class="btn ghost" id="scanSnap">Snap photo</button>
+      <button class="btn ghost" id="scanType">Type code</button>
+      <button class="btn ghost" id="scanPhoto">Photo AI</button>
+    </div>
+  </div>
 </div>
 
 <!-- photo AI -->

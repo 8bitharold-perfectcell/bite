@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '16';
+const APP_VERSION = '17';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -639,17 +639,54 @@ async function searchBrandsOnline(q, limit = 10) {
   brandCache.set(cq, out);
   return out.slice(0, limit);
 }
+function expandUpcE(e) {
+  if (!/^\d{8}$/.test(e) || (e[0] !== '0' && e[0] !== '1')) return null;
+  const ns = e[0], d = e.slice(1, 7), chk = e[7], last = d[5];
+  let mfg, prod;
+  if (last === '0' || last === '1' || last === '2') { mfg = d.slice(0, 2) + last + '00'; prod = '00' + d.slice(2, 5); }
+  else if (last === '3') { mfg = d.slice(0, 3) + '00'; prod = '000' + d.slice(3, 5); }
+  else if (last === '4') { mfg = d.slice(0, 4) + '0'; prod = '0000' + d[4]; }
+  else { mfg = d.slice(0, 5); prod = '0000' + last; }
+  return ns + mfg + prod + chk;
+}
+function fetchWithTimeout(url, ms = 6500) {
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const t = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+  return fetch(url, ctrl ? {signal: ctrl.signal} : undefined).finally(() => clearTimeout(t));
+}
 async function lookupCode(code) {
-  const mine = S.myFoods.find(f => f.code === code || f.code === code.replace(/^0/, '') || '0' + f.code === code);
+  code = String(code || '').replace(/\D/g, '');
+  if (!code) return null;
+  const tries = [code];
+  const upca = expandUpcE(code);
+  if (upca) { tries.push(upca, '0' + upca); }
+  if (code.length === 12) tries.push('0' + code);
+  if (code.length === 13 && code[0] === '0') tries.push(code.slice(1));
+  const uniq = [...new Set(tries)];
+  const mine = S.myFoods.find(f => f.code && uniq.includes(String(f.code).replace(/\D/g, '')));
   if (mine) return mine;
-  const tries = [code]; if (code.length === 12) tries.push('0' + code); if (code.length === 13 && code[0] === '0') tries.push(code.slice(1));
-  for (const c of tries) {
+  for (const c of uniq) {
     try {
-      const d = await (await fetch(`https://world.openfoodfacts.org/api/v2/product/${c}.json?fields=product_name,brands,serving_size,serving_quantity,nutriments`)).json();
-      if (d.status === 1 && d.product) { const f = offFood(d.product, code); if (f) return f; }
-    } catch { if (!navigator.onLine) throw new Error('offline'); }
+      const r = await fetchWithTimeout(`https://world.openfoodfacts.org/api/v2/product/${c}.json?fields=product_name,brands,serving_size,serving_quantity,nutriments`, 6500);
+      if (r.ok) {
+        const d = await r.json();
+        if (d.status === 1 && d.product) { const f = offFood(d.product, code); if (f) return f; }
+      }
+    } catch { if (navigator.onLine === false) throw new Error('offline'); }
   }
-  try { return await usdaLookup(code); } catch { return null; }
+  // Fallback to Search-a-licious (fast & reliable when v2 product endpoint is slow/503)
+  try {
+    const r = await fetchWithTimeout(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(uniq[0])}&page_size=4&fields=code,product_name,brands,serving_size,serving_quantity,nutriments`, 5500);
+    if (r.ok) {
+      const d = await r.json();
+      const hit = (d.hits || []).find(p => uniq.includes(String(p.code || '').replace(/\D/g, '')));
+      if (hit) { const f = offFood(hit, code); if (f) return f; }
+    }
+  } catch {}
+  for (const c of uniq.slice(0, 2)) {
+    try { const f = await usdaLookup(c); if (f) return f; } catch {}
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- Gemini AI (photo & speech)
@@ -782,35 +819,246 @@ function matchAiItem(item, fromPhoto = false) {
 }
 
 // ---------------------------------------------------------------- live scanner
-let reader = null, scanning = false, actx = null;
+let scanStream = null, scanTimer = null, scanTrack = null, scanGen = 0, scanning = false, actx = null;
+let scanTorchOn = false, scanZoomOn = false, scanZoomMax = 1, scanMfr = null, scanDet = null, scanTick = 0, lastWeakCode = '';
+let scanCv = null, scanCtx = null, scanRotCv = null, scanRotCtx = null;
 function beep() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1100; g.gain.value = .15; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + .12); } catch {} }
-async function openScanner() {
-  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {}
-  $('scanner').hidden = false; syncBodyLock(); $('scanTxt').textContent = 'Starting camera…';
-  if (!window.ZXing) { $('scanTxt').textContent = 'Scanner is still loading. Try again in a second.'; return; }
-  if (!navigator.mediaDevices?.getUserMedia) { $('scanTxt').textContent = 'This browser can’t use the camera. Open Bite in Safari.'; return; }
+function getZXingReader() {
+  if (scanMfr || !window.ZXing) return scanMfr;
   const Z = window.ZXing, hints = new Map();
-  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128]);
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [
+    Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.EAN_8,
+    Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.CODE_39, Z.BarcodeFormat.ITF
+  ]);
   hints.set(Z.DecodeHintType.TRY_HARDER, true);
-  const rd = reader = new Z.BrowserMultiFormatReader(hints, 150);
-  scanning = true;
+  scanMfr = new Z.MultiFormatReader();
+  scanMfr.setHints(hints);
+  return scanMfr;
+}
+function getNativeDetector() {
+  if (scanDet !== null) return scanDet;
+  if ('BarcodeDetector' in window) {
+    try { scanDet = new window.BarcodeDetector({formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf']}); }
+    catch { scanDet = undefined; }
+  } else scanDet = undefined;
+  return scanDet;
+}
+// Contrast-stretched grayscale luminance buffer for fast, glare-resistant 1D barcode decoding
+function canvasToGray(ctx, w, h) {
+  const rgba = ctx.getImageData(0, 0, w, h).data;
+  const gray = new Uint8ClampedArray(w * h);
+  let lo = 255, hi = 0;
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
+    const y = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
+    gray[i] = y;
+    if (y < lo) lo = y;
+    if (y > hi) hi = y;
+  }
+  const span = hi - lo;
+  if (span > 18 && span < 220) {
+    const scale = 255 / span;
+    for (let i = 0; i < gray.length; i++) gray[i] = Math.min(255, Math.max(0, ((gray[i] - lo) * scale) | 0));
+  }
+  return gray;
+}
+function decodeGrayZXing(gray, w, h, mode = 'global') {
+  const Z = window.ZXing, mfr = getZXingReader();
+  if (!Z || !mfr) return null;
+  const base = new Z.RGBLuminanceSource(gray, w, h);
+  const src = mode === 'invert' ? new Z.InvertedLuminanceSource(base) : base;
+  const bin = mode === 'hybrid' ? new Z.HybridBinarizer(src) : new Z.GlobalHistogramBinarizer(src);
   try {
-    await rd.decodeFromConstraints({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}}, $('video'), (res) => {
-      if (res && scanning && reader === rd) { scanning = false; onCode(res.getText()); }
-    });
-    if (!scanning || reader !== rd) { try { rd.reset(); } catch {} return; }
-    $('scanTxt').textContent = 'Point at a barcode';
-  } catch (e) {
-    if (reader !== rd) return;
-    scanning = false;
-    $('scanTxt').textContent = /Permission|NotAllowed/i.test(e.name + e.message) ? 'Camera access is off. Turn it on in Settings › Safari › Camera, then try again.' : 'Couldn’t start the camera.';
+    const res = mfr.decodeWithState(new Z.BinaryBitmap(bin));
+    if (res) return {text: res.getText(), fmt: res.getBarcodeFormat()};
+  } catch {}
+  return null;
+}
+function rotateGray90(gray, w, h) {
+  const out = new Uint8ClampedArray(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) out[x * h + (h - 1 - y)] = gray[row + x];
+  }
+  return out;
+}
+// Compute the exact video source crop matching the center .scanframe box (handles object-fit: cover on phones)
+function videoRoi(v, wide = false) {
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh) return null;
+  const ew = v.clientWidth || vw, eh = v.clientHeight || vh;
+  const scale = Math.max(ew / vw, eh / vh);
+  const visW = ew / scale, visH = eh / scale;
+  const visX = (vw - visW) / 2, visY = (vh - visH) / 2;
+  const fracW = wide ? 0.94 : 0.86, fracH = wide ? 0.65 : 0.44;
+  const sw = Math.max(64, Math.round(visW * fracW));
+  const sh = Math.max(64, Math.round(visH * fracH));
+  const sx = Math.max(0, Math.round(visX + (visW - sw) / 2));
+  const sy = Math.max(0, Math.round(visY + (visH - sh) * (wide ? 0.46 : 0.42)));
+  return {sx, sy, sw: Math.min(sw, vw - sx), sh: Math.min(sh, vh - sy)};
+}
+async function scanVideoFrame(gen) {
+  if (!scanning || gen !== scanGen) return;
+  const v = $('video');
+  if (!v.videoWidth || !v.videoHeight || v.readyState < 2) return;
+  const step = scanTick++ % 4;
+  const roi = videoRoi(v, step === 2);
+  if (!roi) return;
+  const tw = Math.min(720, roi.sw), th = Math.max(120, Math.round(tw * roi.sh / roi.sw));
+  if (!scanCv) { scanCv = document.createElement('canvas'); scanCtx = scanCv.getContext('2d', {willReadFrequently: true}); }
+  if (scanCv.width !== tw || scanCv.height !== th) { scanCv.width = tw; scanCv.height = th; }
+  scanCtx.drawImage(v, roi.sx, roi.sy, roi.sw, roi.sh, 0, 0, tw, th);
+
+  let found = null;
+  const det = getNativeDetector();
+  if (det) {
+    try {
+      const hits = await det.detect(scanCv);
+      if (hits && hits.length && hits[0].rawValue) found = {text: hits[0].rawValue, strong: true};
+    } catch {}
+  }
+  if (!found && window.ZXing) {
+    const gray = canvasToGray(scanCtx, tw, th);
+    const Z = window.ZXing;
+    const isStrongFmt = f => f === Z.BarcodeFormat.EAN_13 || f === Z.BarcodeFormat.UPC_A || f === Z.BarcodeFormat.EAN_8 || f === Z.BarcodeFormat.UPC_E;
+    let res = null;
+    if (step === 0 || step === 2) res = decodeGrayZXing(gray, tw, th, 'global');
+    else if (step === 1) res = decodeGrayZXing(gray, tw, th, 'hybrid');
+    else {
+      res = decodeGrayZXing(rotateGray90(gray, tw, th), th, tw, 'global') || decodeGrayZXing(gray, tw, th, 'invert');
+    }
+    if (res && res.text) found = {text: res.text, strong: isStrongFmt(res.fmt)};
+  }
+  if (!scanning || gen !== scanGen || !found) return;
+  const clean = String(found.text).replace(/\s+/g, '');
+  if (!/^[0-9A-Za-z-]{6,20}$/.test(clean)) return;
+  if (!found.strong) {
+    if (lastWeakCode !== clean) { lastWeakCode = clean; return; }
+  }
+  scanning = false;
+  onCode(clean);
+}
+async function applyTrackOpt(opts) {
+  if (!scanTrack?.applyConstraints) return false;
+  try { await scanTrack.applyConstraints({advanced: [opts]}); return true; } catch { return false; }
+}
+async function openScanner() {
+  const gen = ++scanGen;
+  closeScanner(true);
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {}
+  $('scanner').hidden = false; syncBodyLock();
+  $('scanTxt').textContent = 'Starting camera…';
+  $('scanTorch').hidden = true; $('scanZoom').hidden = true;
+  scanTorchOn = false; scanZoomOn = false; scanTick = 0; lastWeakCode = '';
+  if (!navigator.mediaDevices?.getUserMedia) {
+    $('scanTxt').textContent = 'Live camera unavailable here — tap Snap photo or Type code below.';
+    return;
+  }
+  const tries = [
+    {audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}}},
+    {audio: false, video: {facingMode: 'environment'}},
+    {audio: false, video: true}
+  ];
+  let stream = null, lastErr = null;
+  for (const c of tries) {
+    try { stream = await navigator.mediaDevices.getUserMedia(c); break; } catch (e) { lastErr = e; }
+  }
+  if (gen !== scanGen) { if (stream) stream.getTracks().forEach(t => t.stop()); return; }
+  if (!stream) {
+    $('scanTxt').textContent = /Permission|NotAllowed/i.test((lastErr?.name || '') + (lastErr?.message || ''))
+      ? 'Camera access is off. Enable it in Settings › Safari › Camera, or tap Snap photo.'
+      : 'Couldn’t start camera — tap Snap photo or Type code below.';
+    return;
+  }
+  scanStream = stream;
+  scanTrack = stream.getVideoTracks()[0] || null;
+  const v = $('video');
+  v.setAttribute('playsinline', ''); v.setAttribute('autoplay', ''); v.muted = true; v.playsInline = true;
+  v.srcObject = stream;
+  try { await v.play(); } catch {}
+  // Wait briefly for video dimensions (max 4s, never hangs forever like ZXing playVideoOnLoadAsync)
+  for (let i = 0; i < 40 && gen === scanGen && !(v.videoWidth > 0); i++) await new Promise(r => setTimeout(r, 100));
+  if (gen !== scanGen) return;
+  // Configure continuous focus, default 1.8x zoom on multi-lens phones (fixes iPhone close-focus blur!), and torch
+  const cap = scanTrack?.getCapabilities?.() || {};
+  if (cap.focusMode?.includes?.('continuous')) applyTrackOpt({focusMode: 'continuous'});
+  if (cap.torch) { $('scanTorch').hidden = false; $('scanTorch').classList.remove('on'); }
+  if (cap.zoom && cap.zoom.max >= 1.5) {
+    scanZoomMax = Math.min(2, cap.zoom.max);
+    $('scanZoom').hidden = false;
+    scanZoomOn = await applyTrackOpt({zoom: scanZoomMax});
+    $('scanZoom').textContent = scanZoomOn ? `${r1(scanZoomMax)}×` : '1×';
+    $('scanZoom').classList.toggle('on', scanZoomOn);
+  }
+  scanning = true;
+  $('scanTxt').textContent = 'Point at a barcode (hold 6–10 inches away)';
+  const loop = async () => {
+    if (!scanning || gen !== scanGen) return;
+    await scanVideoFrame(gen);
+    if (scanning && gen === scanGen) scanTimer = setTimeout(loop, 170);
+  };
+  scanTimer = setTimeout(loop, 200);
+}
+function closeScanner(keepOpen = false) {
+  scanning = false; clearTimeout(scanTimer); scanTimer = null;
+  if (scanStream) { scanStream.getTracks().forEach(t => { try { t.stop(); } catch {} }); scanStream = null; }
+  scanTrack = null;
+  const v = $('video'); if (v) { try { v.pause(); } catch {} v.srcObject = null; }
+  if (!keepOpen) { scanGen++; $('scanner').hidden = true; syncBodyLock(); }
+}
+async function decodeBarcodeFromFile(file) {
+  if (!file) return;
+  $('scanTxt').textContent = 'Reading barcode from photo…';
+  scanning = false; clearTimeout(scanTimer);
+  try {
+    const imgData = await resizeImage(file, 1400);
+    const img = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = imgData.dataUrl; });
+    const cv = document.createElement('canvas'), ctx = cv.getContext('2d', {willReadFrequently: true});
+    const regions = [
+      [0, 0, img.width, img.height],
+      [img.width * 0.1, img.height * 0.2, img.width * 0.8, img.height * 0.6],
+      [img.width * 0.15, img.height * 0.3, img.width * 0.7, img.height * 0.4]
+    ];
+    let code = null;
+    const det = getNativeDetector();
+    if (det) {
+      try { const h = await det.detect(img); if (h?.length && h[0].rawValue) code = h[0].rawValue; } catch {}
+    }
+    if (!code && window.ZXing) {
+      for (const [x, y, w, h] of regions) {
+        const tw = Math.min(1000, Math.round(w)), th = Math.max(80, Math.round(tw * h / w));
+        cv.width = tw; cv.height = th;
+        ctx.drawImage(img, x, y, w, h, 0, 0, tw, th);
+        const gray = canvasToGray(ctx, tw, th);
+        const hit = decodeGrayZXing(gray, tw, th, 'global')
+          || decodeGrayZXing(gray, tw, th, 'hybrid')
+          || decodeGrayZXing(rotateGray90(gray, tw, th), th, tw, 'global')
+          || decodeGrayZXing(gray, tw, th, 'invert');
+        if (hit?.text) { code = hit.text; break; }
+      }
+    }
+    // Optional Gemini fallback: read the printed UPC/EAN digits directly if barcode bars were glossy/curved
+    if (!code && (S.geminiKey || '').trim() && navigator.onLine !== false) {
+      try {
+        const r = await callGemini([
+          {inline_data: {mime_type: 'image/jpeg', data: imgData.b64}},
+          {text: 'Read the UPC or EAN barcode number in this photo. Return strict JSON: {"code":"digits only or empty string"}'}
+        ], 64);
+        const digits = String(r?.code || '').replace(/\D/g, '');
+        if (digits.length >= 8 && digits.length <= 14) code = digits;
+      } catch {}
+    }
+    if (code) return onCode(code);
+    toast('Couldn’t read a barcode in that photo. Try holding steadier or tap Type code.');
+    openScanner();
+  } catch {
+    toast('Couldn’t open that photo. Tap Type code instead.');
+    openScanner();
   }
 }
-function closeScanner() { scanning = false; try { reader?.reset(); } catch {} reader = null; $('scanner').hidden = true; syncBodyLock(); }
 async function onCode(code) {
   beep(); if (navigator.vibrate) navigator.vibrate(60);
   $('scanTxt').textContent = `Found ${code}. Looking it up…`;
-  try { reader?.reset(); } catch {}
+  closeScanner(true);
   let food = null, offline = false;
   try { food = await lookupCode(code); } catch { offline = true; }
   closeScanner();
@@ -818,7 +1066,23 @@ async function onCode(code) {
   else if (offline) { toast('You’re offline, so the barcode can’t be looked up.'); }
   else openCustom({code});
 }
-$('scanClose').onclick = closeScanner;
+$('scanClose').onclick = () => closeScanner();
+$('scanTorch').onclick = async () => {
+  scanTorchOn = !scanTorchOn;
+  const ok = await applyTrackOpt({torch: scanTorchOn});
+  if (!ok) scanTorchOn = !scanTorchOn;
+  $('scanTorch').classList.toggle('on', scanTorchOn);
+};
+$('scanZoom').onclick = async () => {
+  scanZoomOn = !scanZoomOn;
+  const ok = await applyTrackOpt({zoom: scanZoomOn ? scanZoomMax : 1});
+  if (!ok) scanZoomOn = !scanZoomOn;
+  $('scanZoom').textContent = scanZoomOn ? `${r1(scanZoomMax)}×` : '1×';
+  $('scanZoom').classList.toggle('on', scanZoomOn);
+};
+$('video').onclick = () => { if (scanTrack) applyTrackOpt({focusMode: 'continuous'}); };
+$('scanSnap').onclick = () => { closeScanner(true); $('scanSnapIn').click(); };
+$('scanSnapIn').onchange = e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) decodeBarcodeFromFile(f); else openScanner(); };
 $('scanPhoto').onclick = () => { closeScanner(); openPhoto(); };
 $('scanType').onclick = () => {
   closeScanner(); show('shPick'); $('pkTitle').textContent = 'Enter a barcode'; $('pkQ').value = ''; $('pkQ').placeholder = 'Enter barcode number'; $('pkQ').inputMode = 'numeric'; pkMode = 'code';
