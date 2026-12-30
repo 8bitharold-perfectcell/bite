@@ -8,7 +8,7 @@ const key = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const r0 = n => Math.round(+n || 0);
 const r1 = n => Math.round((+n || 0) * 10) / 10;
-const APP_VERSION = '17';
+const APP_VERSION = '18';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = n => n >= 100 ? r0(n).toLocaleString() : n >= 10 ? String(r0(n)) : String(r1(n));
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -65,9 +65,14 @@ function unitsFrom(portions, per) {
   const out = [], seen = new Set();
   for (const [label, g] of portions) {
     if (!g || /guideline|cubic|linear|surface|school/i.test(label)) continue;
-    const m = label.match(/^(\d+(?:\.\d+)?|\d+\/\d+)\s*(.*)$/);
+    const m = label.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*(.*)$/);
     let amt = 1, rest = label;
-    if (m) { amt = m[1].includes('/') ? m[1].split('/').reduce((a, b) => a / b) : +m[1]; rest = m[2] || 'serving'; }
+    if (m) {
+      const s = m[1].trim();
+      if (s.includes(' ')) { const [w, fr] = s.split(/\s+/); amt = +w + fr.split('/').reduce((a, b) => a / b); }
+      else amt = s.includes('/') ? s.split('/').reduce((a, b) => a / b) : +s;
+      rest = m[2] || 'serving';
+    }
     if (!amt) continue;
     const per1 = Math.round(g / amt * 10) / 10;
     const lbl = rest.trim();
@@ -654,6 +659,32 @@ function fetchWithTimeout(url, ms = 6500) {
   const t = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
   return fetch(url, ctrl ? {signal: ctrl.signal} : undefined).finally(() => clearTimeout(t));
 }
+const upcShardCache = new Map();
+function upcKey(code) { return String(code || '').replace(/\D/g, '').replace(/^0+/, ''); }
+function upcShard(k) { return (Number(k.slice(-6)) % 256).toString(16).padStart(2, '0'); }
+function upcRowToFood(row, code) {
+  const [name, sl, sg, kc, p, c, f, fib, sfat, na, k, ca, fe] = row;
+  const v = [kc ?? null, p ?? null, c ?? null, f ?? null, fib ?? null, sfat ?? null, na ?? null, k ?? null, ca ?? null, fe ?? null, null, null, null, null, null];
+  const portions = sg > 0 ? [[sl || '1 serving', sg]] : [];
+  return {id: 'c' + code, name, src: 'brand', code, per: '100g', v, units: unitsFrom(portions, '100g')};
+}
+async function lookupLocalUpc(uniqCodes, origCode) {
+  for (const c of uniqCodes) {
+    const k = upcKey(c);
+    if (!k) continue;
+    const sh = upcShard(k);
+    let bucket = upcShardCache.get(sh);
+    if (bucket === undefined) {
+      try {
+        const r = await fetchWithTimeout(`data/upc/${sh}.json`, 5000);
+        bucket = r.ok ? await r.json() : null;
+      } catch { bucket = null; }
+      upcShardCache.set(sh, bucket);
+    }
+    if (bucket && bucket[k]) return upcRowToFood(bucket[k], origCode);
+  }
+  return null;
+}
 async function lookupCode(code) {
   code = String(code || '').replace(/\D/g, '');
   if (!code) return null;
@@ -665,6 +696,10 @@ async function lookupCode(code) {
   const uniq = [...new Set(tries)];
   const mine = S.myFoods.find(f => f.code && uniq.includes(String(f.code).replace(/\D/g, '')));
   if (mine) return mine;
+  // 1. Bite's built-in sharded US grocery UPC database (Walmart, Target, Aldi, Kroger, Whole Foods, Costco, Wegmans, etc.)
+  const localHit = await lookupLocalUpc(uniq, code);
+  if (localHit) return localHit;
+  // 2. Open Food Facts v2 API (international & newly launched items)
   for (const c of uniq) {
     try {
       const r = await fetchWithTimeout(`https://world.openfoodfacts.org/api/v2/product/${c}.json?fields=product_name,brands,serving_size,serving_quantity,nutriments`, 6500);
@@ -674,7 +709,7 @@ async function lookupCode(code) {
       }
     } catch { if (navigator.onLine === false) throw new Error('offline'); }
   }
-  // Fallback to Search-a-licious (fast & reliable when v2 product endpoint is slow/503)
+  // 3. Fallback to Search-a-licious (fast & reliable when v2 product endpoint is slow/503)
   try {
     const r = await fetchWithTimeout(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(uniq[0])}&page_size=4&fields=code,product_name,brands,serving_size,serving_quantity,nutriments`, 5500);
     if (r.ok) {
@@ -683,6 +718,7 @@ async function lookupCode(code) {
       if (hit) { const f = offFood(hit, code); if (f) return f; }
     }
   } catch {}
+  // 4. Live USDA Branded API fallback
   for (const c of uniq.slice(0, 2)) {
     try { const f = await usdaLookup(c); if (f) return f; } catch {}
   }
@@ -821,7 +857,36 @@ function matchAiItem(item, fromPhoto = false) {
 // ---------------------------------------------------------------- live scanner
 let scanStream = null, scanTimer = null, scanTrack = null, scanGen = 0, scanning = false, actx = null;
 let scanTorchOn = false, scanZoomOn = false, scanZoomMax = 1, scanMfr = null, scanDet = null, scanTick = 0, lastWeakCode = '';
-let scanCv = null, scanCtx = null, scanRotCv = null, scanRotCtx = null;
+let scanCv = null, scanCtx = null, wasmReady = null;
+const WASM_OPTS = {formats: ['EAN-13', 'EAN-8', 'UPC-A', 'UPC-E', 'Code128', 'Code39', 'ITF'], tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true, maxNumberOfSymbols: 1};
+function initWasmScanner() {
+  if (wasmReady || !window.ZXingWASM) return wasmReady;
+  wasmReady = Promise.resolve(window.ZXingWASM.prepareZXingModule({
+    overrides: {locateFile: p => 'vendor/' + p},
+    fireImmediately: true
+  })).then(() => true).catch(() => false);
+  return wasmReady;
+}
+async function decodeImageDataWasm(imgData, invert = false) {
+  if (!window.ZXingWASM) return null;
+  const ok = await initWasmScanner();
+  if (!ok) return null;
+  try {
+    let input = imgData;
+    if (invert) {
+      const d = new Uint8ClampedArray(imgData.data);
+      for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; }
+      input = {data: d, width: imgData.width, height: imgData.height};
+    }
+    const hits = await window.ZXingWASM.readBarcodes(input, WASM_OPTS);
+    if (hits && hits.length && hits[0].text) {
+      const fmt = String(hits[0].format || '');
+      const strong = /^(EAN|UPC)/i.test(fmt) && hits[0].isValid !== false;
+      return {text: hits[0].text, strong};
+    }
+  } catch {}
+  return null;
+}
 function beep() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1100; g.gain.value = .15; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + .12); } catch {} }
 function getZXingReader() {
   if (scanMfr || !window.ZXing) return scanMfr;
@@ -909,13 +974,23 @@ async function scanVideoFrame(gen) {
   scanCtx.drawImage(v, roi.sx, roi.sy, roi.sw, roi.sh, 0, 0, tw, th);
 
   let found = null;
-  const det = getNativeDetector();
-  if (det) {
-    try {
-      const hits = await det.detect(scanCv);
-      if (hits && hits.length && hits[0].rawValue) found = {text: hits[0].rawValue, strong: true};
-    } catch {}
+  // 1. Primary engine: ZXing-C++ WebAssembly (decodes angled, curved, vertical, inverted, and low-contrast 1D UPC/EAN in ~10ms!)
+  if (window.ZXingWASM) {
+    const frame = scanCtx.getImageData(0, 0, tw, th);
+    found = await decodeImageDataWasm(frame, false);
+    if (!found && step === 3) found = await decodeImageDataWasm(frame, true);
   }
+  // 2. Hardware native BarcodeDetector fallback
+  if (!found) {
+    const det = getNativeDetector();
+    if (det) {
+      try {
+        const hits = await det.detect(scanCv);
+        if (hits && hits.length && hits[0].rawValue) found = {text: hits[0].rawValue, strong: true};
+      } catch {}
+    }
+  }
+  // 3. Pure-JS ZXing fallback if WASM is still loading
   if (!found && window.ZXing) {
     const gray = canvasToGray(scanCtx, tw, th);
     const Z = window.ZXing;
@@ -944,6 +1019,7 @@ async function applyTrackOpt(opts) {
 async function openScanner() {
   const gen = ++scanGen;
   closeScanner(true);
+  initWasmScanner();
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {}
   $('scanner').hidden = false; syncBodyLock();
   $('scanTxt').textContent = 'Starting camera…';
@@ -1019,9 +1095,21 @@ async function decodeBarcodeFromFile(file) {
       [img.width * 0.15, img.height * 0.3, img.width * 0.7, img.height * 0.4]
     ];
     let code = null;
-    const det = getNativeDetector();
-    if (det) {
-      try { const h = await det.detect(img); if (h?.length && h[0].rawValue) code = h[0].rawValue; } catch {}
+    if (window.ZXingWASM) {
+      for (const [x, y, w, h] of regions) {
+        const tw = Math.min(1100, Math.round(w)), th = Math.max(80, Math.round(tw * h / w));
+        cv.width = tw; cv.height = th;
+        ctx.drawImage(img, x, y, w, h, 0, 0, tw, th);
+        const frame = ctx.getImageData(0, 0, tw, th);
+        const hit = await decodeImageDataWasm(frame, false) || await decodeImageDataWasm(frame, true);
+        if (hit?.text) { code = hit.text; break; }
+      }
+    }
+    if (!code) {
+      const det = getNativeDetector();
+      if (det) {
+        try { const h = await det.detect(img); if (h?.length && h[0].rawValue) code = h[0].rawValue; } catch {}
+      }
     }
     if (!code && window.ZXing) {
       for (const [x, y, w, h] of regions) {

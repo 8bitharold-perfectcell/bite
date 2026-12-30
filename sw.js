@@ -1,7 +1,7 @@
 // Bite offline cache. Loads the newest files when online and falls back to the saved copy offline.
 // Bump VERSION whenever app files change.
-const VERSION = 'bite-v17';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'vendor/zxing.min.js', 'data/foods.json', 'data/recipes.json', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const VERSION = 'bite-v18';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'vendor/zxing-wasm.js', 'vendor/zxing_reader.wasm', 'vendor/zxing.min.js', 'data/foods.json', 'data/recipes.json', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {
   // cache: 'reload' skips the browser's own HTTP cache so a new version never saves old files
   e.waitUntil(caches.open(VERSION).then(c => Promise.all(FILES.map(f => fetch(f, {cache: 'reload'}).then(r => { if (r.ok) return c.put(f, r); throw new Error(f); })))).then(() => self.skipWaiting()));
